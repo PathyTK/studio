@@ -6,6 +6,7 @@ import { isSafeFolderName } from '../src/slides-token.js';
 import { PGlite } from '@electric-sql/pglite';
 import { loadConfig } from '../src/config.js';
 import { createHandler } from '../src/handler.js';
+import { isConnectTimeout } from '../src/db.js';
 import type { Db } from '../src/db.js';
 import { makeOpenAiCompatClient, toOpenAiMessages } from '../src/ai.js';
 import type { AiClient } from '../src/ai.js';
@@ -23,7 +24,7 @@ function memoryDb(): Db {
 }
 
 function setup(extra: Record<string, string> = {}, ai?: AiClient | null) {
-  const mails: { to: string; text: string }[] = [];
+  const mails: { to: string | string[]; subject: string; text: string; replyTo?: string }[] = [];
   const seen: any[] = [];
   const fakeAi: AiClient = {
     mock: false, provider: 'anthropic', model: 'fake',
@@ -31,7 +32,10 @@ function setup(extra: Record<string, string> = {}, ai?: AiClient | null) {
   };
   const handler = createHandler(cfg(extra), {
     db: memoryDb(),
-    sendEmail: async (to, _s, _h, text) => { mails.push({ to, text }); },
+    sendEmail: async (to, subject, _h, text, opts) => {
+      if (subject.includes('FAIL-SEND')) throw new Error('mail provider down');
+      mails.push({ to, subject, text, replyTo: opts?.replyTo });
+    },
     verifyGoogle: async c => {
       if (c === 'good') return { sub: 'g-1', email: 'gina@example.com', emailVerified: true, name: 'Gina' };
       if (c === 'unverified') return { sub: 'g-2', email: 'u@example.com', emailVerified: false };
@@ -371,4 +375,63 @@ test('emails that could escape a folder are not accepted at signup, and the help
   }
   assert.ok(isSafeFolderName('first.last+tag@sub.example.co'));
   assert.ok(!isSafeFolderName('/abs@x.com') && !isSafeFolderName('') && !isSafeFolderName('nul\u0000@x.com'));
+});
+
+const TEAM = 'team-a@example.com, team-b@example.com,team-c@example.com';
+const contact = (app: App, body: unknown, cookie = '', ip = '7.7.7.7') => post(app, '/api/contact', body, cookie, { 'x-forwarded-for': ip });
+
+test('contact: a visitor\'s message goes to every team address; an optional email becomes the reply-to', async () => {
+  const t = setup({ CONTACT_EMAILS: TEAM });
+  const r = await contact(t.app, { subject: 'Hello\r\nBcc: x@evil.example', message: 'Can I try Pathy on my own slides?\nThanks' });
+  assert.equal(r.statusCode, 200);
+  const m = t.mails.at(-1)!;
+  assert.deepEqual(m.to, ['team-a@example.com', 'team-b@example.com', 'team-c@example.com']);
+  assert.equal(m.subject, '[Pathy contact] Hello Bcc: x@evil.example'); // line breaks cannot add headers
+  assert.match(m.text, /my own slides\?\nThanks/);
+  assert.match(m.text, /left no email address/);
+  assert.equal(m.replyTo, undefined);
+  await contact(t.app, { subject: 'Demo', message: 'Please call me back.', email: ' Visitor@Example.com ' });
+  assert.equal(t.mails.at(-1)!.replyTo, 'visitor@example.com');
+  assert.match(t.mails.at(-1)!.text, /typed by the visitor, not checked/);
+});
+
+test('contact: a signed-in user gets replies at the account address, whatever email the form sends', async () => {
+  const t = setup({ CONTACT_EMAILS: TEAM });
+  const { cookie } = await signupAndVerify(t, 'fay@example.com');
+  assert.equal((await contact(t.app, { subject: 'Bug', message: 'The ruler is off.', email: 'other@example.com' }, cookie)).statusCode, 200);
+  const m = t.mails.at(-1)!;
+  assert.equal(m.replyTo, 'fay@example.com');
+  assert.match(m.text, /Ann <fay@example\.com> \(signed-in account\)/);
+});
+
+test('contact: input is checked, and the form is off without CONTACT_EMAILS', async () => {
+  const t = setup({ CONTACT_EMAILS: TEAM });
+  assert.equal((await contact(t.app, { subject: '  ', message: 'x' })).json().error, 'invalid_subject');
+  assert.equal((await contact(t.app, { subject: 'x'.repeat(201), message: 'x' })).json().error, 'invalid_subject');
+  assert.equal((await contact(t.app, { subject: 'Hi', message: '' })).json().error, 'invalid_message');
+  assert.equal((await contact(t.app, { subject: 'Hi', message: 'x'.repeat(5001) }, '', '8.8.8.8')).json().error, 'invalid_message');
+  assert.equal((await contact(t.app, { subject: 'Hi', message: 'x', email: 'not-an-email' }, '', '8.8.8.8')).statusCode, 400);
+  assert.equal(t.mails.length, 0);
+  const off = setup();
+  assert.equal((await contact(off.app, { subject: 'Hi', message: 'x' })).statusCode, 503);
+});
+
+test('contact: limited per IP, refused from foreign origins, and a mail failure is reported', async () => {
+  const t = setup({ CONTACT_EMAILS: TEAM });
+  const ok = { subject: 'Hi', message: 'Hello' };
+  for (let i = 0; i < 5; i++) assert.equal((await contact(t.app, ok)).statusCode, 200);
+  assert.equal((await contact(t.app, ok)).statusCode, 429);
+  assert.equal((await contact(t.app, ok, '', '6.6.6.6')).statusCode, 200); // another visitor is not blocked
+  assert.equal((await post(t.app, '/api/contact', ok, '', { origin: 'https://evil.example' })).statusCode, 403);
+  const failed = await contact(t.app, { subject: 'FAIL-SEND', message: 'x' }, '', '5.5.5.5');
+  assert.equal(failed.statusCode, 502);
+  assert.equal(failed.json().error, 'email_failed');
+});
+
+test('only a connect timeout counts as safe to retry (the statement was never sent)', async () => {
+  assert.ok(isConnectTimeout(new Error('timeout exceeded when trying to connect')));
+  assert.ok(isConnectTimeout(new Error('Connection terminated due to connection timeout')));
+  assert.ok(!isConnectTimeout(new Error('Connection terminated unexpectedly'))); // may have run the statement
+  assert.ok(!isConnectTimeout(new Error('duplicate key value violates unique constraint')));
+  assert.ok(!isConnectTimeout(undefined));
 });

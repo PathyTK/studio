@@ -23,7 +23,7 @@ Browsing, drawing, uploading and sharing stay anonymous. **Chat with the AI is o
 - **Sign up** with email + password (min. 10 characters) or **Continue with Google**. Email sign-ups get a confirmation link via [Resend](https://resend.com); the link signs you in. No login is possible before confirming.
 - **Ask AI** (top right of the viewer) opens a chat. Each message carries a fresh screenshot of the current view and, if you selected an annotation, a close-up of it with your note and its size. Quick actions: *Identify the organ*, *Describe this view*, *Opinion on my annotation*. Answers stream from Claude. A one-time notice explains that views are sent to the AI provider, that slides must not contain patient-identifiable data, and that this is not a diagnosis.
 - **Saved annotations:** anonymous users keep annotations only in the browser tab (the sidebar and a first-annotation message say so). Signed-in users also get them saved to their account (`slide_annotations` table, one document per user and slide, `GET/PUT /api/annotations`), restored on any device after sign-in. Shapes drawn before signing up are uploaded to the new account; if both sides have a slide, the newest copy wins. Signing out clears the tab's copy. Limits: 2 MB / 5,000 shapes per slide, 300 slides per user. Annotations for uploaded slides are kept even after the upload itself expires (24 h).
-- **Limits:** `AI_DAILY_LIMIT` messages per user per day, plus a per-minute burst limit; signup/login/email endpoints are rate limited.
+- **Limits:** `AI_DAILY_LIMIT` messages per user per day, plus a per-minute burst limit; signup/login/email endpoints and the contact form are rate limited.
 - **Security notes:** passwords are hashed with scrypt; session and email tokens are random and only their hashes are stored; the session cookie is `httpOnly` + `SameSite=Lax` (+ `Secure` on https); state-changing calls must come from `APP_URL`; signup and login answers do not reveal whether an address is registered.
 
 ### Configure (`.env`)
@@ -35,6 +35,7 @@ cp .env.example .env       # .env is git-ignored. Never commit real keys.
 | `APP_URL` | Public URL of the studio. Used in email links, cookie security and the origin check. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | [resend.com/api-keys](https://resend.com/api-keys). The default sandbox sender only delivers to your own Resend account address; verify your domain at [resend.com/domains](https://resend.com/domains) to email real users. |
 | `GOOGLE_CLIENT_ID` | Google Cloud Console → Credentials → OAuth client ID (Web). Add `APP_URL` under *Authorized JavaScript origins*. ID-token flow: no client secret needed. |
+| `CONTACT_EMAILS` | Who receives the contact form messages (`/contact`), comma separated. Sent with Resend; empty turns the form off. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | [console.anthropic.com](https://console.anthropic.com). |
 | `AI_DAILY_LIMIT` | Messages per user per UTC day (default 30). |
 | `NODE_ENV` | `development` (default locally): unset keys fall back to helpers: confirmation emails are **printed in the `api` log** and the AI answers with a clearly labelled **mock**. `production`: unset keys disable the feature. |
@@ -51,7 +52,7 @@ docker-compose up -d --build api studio
 ```
 A 3B model on CPU is slow (about a minute per answer) and far weaker than Claude: it is for testing the plumbing (screenshots, annotation close-ups, streaming, limits), not the quality of the pathology answers. The chat panel shows the model name so it is clear this is not the production model.
 
-Tests: `docker build --progress=plain --target test server` (22 tests, real Postgres engine in memory). Demo mode has no backend, so no sign-in or AI there.
+Tests: `docker build --progress=plain --target test server` (31 tests, real Postgres engine in memory). Demo mode has no backend, so no sign-in or AI there.
 
 ## Private slides (fs-slides) and tokens
 `fs-slides` (branch `pathy-3.0` of its repo) no longer uses Auth0. Signed-in studio users get a **15-minute HS256 token** from `POST /api/auth/slides-token` (claims `iss: pathy-studio`, `aud: fs-slides`, `sub`, `email`) and send it as `Authorization: Bearer ...`; fs-slides verifies it with the shared `SLIDES_TOKEN_SECRET` (same value on both sides, `openssl rand -base64 48`, never committed). The verified email is the user's folder `slides/<email>/`, so addresses that could escape a folder are refused at sign-up, at token issue and again in fs-slides. `/api/admin/fs` (lists every user) is limited to `ADMIN_EMAILS` (nobody by default). The studio UI does not list private slides yet.
@@ -70,7 +71,8 @@ Vercel hosts the React app, the API (`api/`, serverless) and, via its Storage ta
 | `VITE_RENDERING_API` | Base URL of your rslides service, e.g. `https://rslides-xxxx.europe-west1.run.app` (build-time). Without it the build falls back to the demo. |
 | `APP_URL` | Your production URL (optional on Vercel: defaults to the project's production domain). Used in email links. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Confirmation emails. Verify your domain in Resend to email real users. |
-| `GOOGLE_CLIENT_ID` | Add the production URL under *Authorized JavaScript origins* of that OAuth client. |
+| `GOOGLE_CLIENT_ID` | Add the production URL under *Authorized JavaScript origins* of that OAuth client. Sign-in only works on the origins listed there. |
+| `CONTACT_EMAILS` | Contact form recipients, comma separated. Needs `RESEND_API_KEY` and a verified domain in `EMAIL_FROM`. |
 | `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, `AI_DAILY_LIMIT`) | AI chat. |
 
 4. **rslides must be reachable from browsers**: Cloud Run service with `--allow-unauthenticated`. CORS is already open (`GET/POST/PUT`, incl. `Content-Type`; redeploy rslides from the `pathy-3.0` branch for the `Content-Type` fix). Cloud Run caps HTTP/1 request bodies at 32 MB, so very large uploads need HTTP/2 or direct-to-bucket uploads.
@@ -109,7 +111,7 @@ gcloud run deploy pathy-studio --source studio --port 8080 \
 ```
 If rslides is private, give the studio's service account `roles/run.invoker` and add an identity-token
 header in nginx (not done in this POC; simplest is to make rslides public or put both behind IAP).
-Contact link: `mailto:` to aws@pathy.ai and oussama@pathy.ai by default; override with build arg `VITE_CONTACT_EMAIL` (comma-separated).
+Contact: the footer link opens the contact page (`/contact`). The API emails each message to `CONTACT_EMAILS`; replies go to the signed-in account, or to the address the visitor typed (optional). Limits: 5 messages per IP per hour, 50 per day for the whole site.
 
 ## Demo mode (no backend)
 Strictly static: lists two bundled sample DZI images (public OpenSeadragon examples, not pathology) and never calls `/api`.

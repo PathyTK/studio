@@ -14,12 +14,26 @@ export function pgDb(connectionString: string): Db {
   connectionString = connectionString.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, '$1sslmode=verify-full');
   const pool = new pg.Pool({ connectionString, max: 3, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 });
   pool.on('error', e => console.error('postgres pool error', e.message));
+  // A database that sleeps when idle (Neon) can take longer than the connect timeout to wake up. A connect timeout
+  // means the statement was never sent, so running it again is safe.
+  const run = async (sql: string, params?: unknown[]) => {
+    try { return await pool.query(sql, params as any[]); }
+    catch (e) {
+      if (!isConnectTimeout(e)) throw e;
+      console.warn('postgres connect timed out, retrying once');
+      return pool.query(sql, params as any[]);
+    }
+  };
   return {
-    async query(sql, params) { return (await pool.query(sql, params as any[])).rows; },
-    async exec(sql) { await pool.query(sql); },
+    async query(sql, params) { return (await run(sql, params)).rows; },
+    async exec(sql) { await run(sql); },
     close: () => pool.end(),
   };
 }
+
+// The two errors pg-pool raises when it could not open a connection in time (before any statement is sent).
+export const isConnectTimeout = (e: unknown) =>
+  /^(timeout exceeded when trying to connect|Connection terminated due to connection timeout)$/.test(String((e as Error | undefined)?.message ?? ''));
 
 // Timestamps are milliseconds in DOUBLE PRECISION columns: exact up to 2^53 and returned as plain JS numbers by every driver.
 export const SCHEMA = `

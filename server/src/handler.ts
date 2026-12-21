@@ -3,7 +3,7 @@
 import type { Config } from './config.js';
 import { Db, ensureSchema, pgDb } from './db.js';
 import { hashPassword, randomToken, sha256, verifyPassword } from './crypto.js';
-import { EmailSender, makeEmailSender, verificationEmail } from './email.js';
+import { EmailSender, contactEmail, makeEmailSender, verificationEmail } from './email.js';
 import { GoogleVerifier, makeGoogleVerifier } from './google.js';
 import { AiClient, AiMessage, ImageBlock, SYSTEM_PROMPT, makeAiClient } from './ai.js';
 import { allow } from './ratelimit.js';
@@ -21,6 +21,8 @@ const IMG_RE = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/;
 const MAX_ANNOTATIONS_BYTES = 2 * 1024 * 1024;   // per slide
 const MAX_ANNOTATIONS_PER_SLIDE = 5000;
 const MAX_SLIDES_PER_USER = 300;
+const MAX_CONTACT_SUBJECT = 200;
+const MAX_CONTACT_MESSAGE = 5000;
 
 interface User { id: number; email: string; name: string | null; email_verified: boolean }
 class HttpError extends Error { constructor(public status: number, public payload: Record<string, unknown>) { super(String(payload.error)); } }
@@ -236,6 +238,31 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       const h = new Headers();
       h.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cfg.cookieSecure ? '; Secure' : ''}`);
       return json(200, { ok: true }, h);
+    }
+
+    // ---- contact form: one email to the team (CONTACT_EMAILS). Replies go to the signed-in account, or to the address a visitor typed.
+    if (key === 'POST /api/contact') {
+      if (cfg.contactEmails.length === 0) return json(503, { error: 'contact_not_configured', message: 'The contact form is not available right now.' });
+      if (!(await allow(d, `contact:${clientIp(req)}`, 3600 * 1000, 5))) return json(429, { error: 'too_many_requests', message: 'Too many messages. Try again in an hour.' });
+      const b = await readBody(req);
+      const subject = typeof b.subject === 'string' ? b.subject.replace(/\s+/g, ' ').trim() : '';
+      const message = typeof b.message === 'string' ? b.message.trim() : '';
+      if (!subject || subject.length > MAX_CONTACT_SUBJECT) return json(400, { error: 'invalid_subject', message: `Enter a subject (up to ${MAX_CONTACT_SUBJECT} characters).` });
+      if (!message || message.length > MAX_CONTACT_MESSAGE) return json(400, { error: 'invalid_message', message: `Enter a message (up to ${MAX_CONTACT_MESSAGE.toLocaleString('en-US')} characters).` });
+      const u = await currentUser(d, req);
+      const account = u?.email_verified ? u : null;
+      const typed = !account && typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+      if (typed && !EMAIL_RE.test(typed)) return json(400, { error: 'invalid_email', message: 'Enter a valid email address, or leave it empty.' });
+      const replyTo: string | null = account?.email ?? (typed || null);
+      // A cap for the whole site, so a flood of messages cannot use up the email quota that sign-up emails need too.
+      if (!(await allow(d, 'contact:all', 24 * 3600 * 1000, 50))) return json(429, { error: 'too_many_requests', message: 'The contact form is busy. Try again tomorrow.' });
+      const m = contactEmail(subject, message, { email: replyTo, name: account?.name ?? null, account: !!account });
+      try { await deps.sendEmail(cfg.contactEmails, m.subject, m.html, m.text, replyTo ? { replyTo } : undefined); }
+      catch (e) {
+        console.error('contact email failed', e);
+        return json(502, { error: 'email_failed', message: 'We could not send your message. Try again later.' });
+      }
+      return json(200, { ok: true });
     }
 
     // ---- private slides: a short-lived token the browser sends to fs-slides (replaces Auth0 there)

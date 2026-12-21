@@ -8,6 +8,7 @@ import { Annotation, loadAnnotations, saveAnnotations } from './storage';
 import AiPanel from './AiPanel';
 import type { AuthConfig, ChatContext, User } from './auth';
 import { annotationNote, captureAnnotation, captureView } from './ai-context';
+import Loader from './Loader';
 
 export type Tool = 'rect' | 'polygon' | 'move' | 'ruler';
 type Pt = { x: number; y: number };            // image pixels
@@ -69,6 +70,7 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
   const [draft, setDraft] = useState<Ruler | null>(null);
   const [, setTick] = useState(0); // re-render the ruler overlay while panning/zooming
   const toolRef = useRef<Tool>('move');
+  const [drawnSlide, setDrawnSlide] = useState<SlideMetadata | null>(null); // the loader stays until this slide's first tile arrives
   const mpp = slide.levels_metadata[0]?.micro_meter_per_pixel;
 
   useEffect(() => {
@@ -122,7 +124,8 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
     };
     // A slide that cannot be read (renderer down, expired session): say so once instead of showing a blank canvas.
     let failed = false;
-    const fail = (msg: string) => { if (!failed) { failed = true; onErrorRef.current?.(msg); } };
+    const fail = (msg: string) => { setDrawnSlide(slide); if (!failed) { failed = true; onErrorRef.current?.(msg); } };
+    viewer.addOnceHandler('tile-loaded', () => setDrawnSlide(slide));
     viewer.addHandler('open-failed', () => fail('This slide could not be opened. The slide server did not answer. Try again in a moment.'));
     viewer.addHandler('tile-load-failed', () => fail('Some parts of this slide could not be loaded. The slide server may be unavailable or your session may have expired. Try again in a moment.'));
     viewer.addHandler('zoom', update);
@@ -187,7 +190,7 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
     return ctx;
   };
   const toggleAi = () => {
-    if (!user) return onRequireAuth('Create your Pathy account to chat with the AI about your slides.');
+    if (!user) return onRequireAuth('Sign in, or create a free account, to chat with the AI about your slides.');
     // The chat is not released yet: signed-in users get a heads-up instead of the panel.
     onNotice?.('We are working on this feature');
   };
@@ -208,6 +211,7 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
   return (
     <div className="viewer" ref={root}>
       <div ref={el} className="osd" />
+      {drawnSlide !== slide && <div className="overlay"><Loader label="Opening slide…" /></div>}
       <div className={`view-controls ${aiOpen ? 'ai-open' : ''}`} role="toolbar" aria-label="View controls">
         <button title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.6)}>{icon(<><path d="M5 12h14" /><path d="M12 5v14" /></>)}</button>
         <button title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.6)}>{icon(<path d="M5 12h14" />)}</button>

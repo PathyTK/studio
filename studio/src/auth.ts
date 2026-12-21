@@ -33,6 +33,7 @@ export const login = (email: string, password: string) => post<{ user: User }>('
 export const resend = (email: string) => post<{ ok: true; message: string }>('/api/auth/resend', { email });
 export const googleLogin = (credential: string) => post<{ user: User }>('/api/auth/google', { credential }).then(r => r.user);
 export const logout = () => post<{ ok: true }>('/api/auth/logout', {});
+export const sendContact = (body: { subject: string; message: string; email?: string }) => post<{ ok: true }>('/api/contact', body);
 
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
 export interface ChatContext {
