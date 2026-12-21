@@ -25,7 +25,6 @@ export default function AccountPage({ user, slides, onBack, onSignOut }: Props) 
         <dl className="account-info">
           {user.name && <><dt>Name</dt><dd>{user.name}</dd></>}
           <dt>Email</dt><dd>{user.email}</dd>
-          <dt>Account ID</dt><dd>#{user.id}</dd>
         </dl>
         <div className="account-stats">
           <div><strong>{mine.length}</strong><span>Your slide{mine.length === 1 ? '' : 's'}</span></div>
