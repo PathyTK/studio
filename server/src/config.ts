@@ -7,6 +7,7 @@ export interface Config {
   databaseUrl?: string;      // Postgres connection string (Vercel/Neon: DATABASE_URL or POSTGRES_URL)
   resendApiKey?: string;
   emailFrom: string;
+  contactEmails: string[];   // who gets the messages of the contact form (comma-separated CONTACT_EMAILS); empty = form off
   googleClientId?: string;
   anthropicApiKey?: string;
   anthropicModel: string;
@@ -38,6 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: opt(env.DATABASE_URL) ?? opt(env.POSTGRES_URL) ?? opt(env.POSTGRES_PRISMA_URL),
     resendApiKey: opt(env.RESEND_API_KEY),
     emailFrom: opt(env.EMAIL_FROM) ?? 'Pathy <onboarding@resend.dev>',
+    contactEmails: (opt(env.CONTACT_EMAILS) ?? '').split(',').map(s => s.trim()).filter(Boolean),
     googleClientId: opt(env.GOOGLE_CLIENT_ID),
     anthropicApiKey: opt(env.ANTHROPIC_API_KEY),
     anthropicModel: opt(env.ANTHROPIC_MODEL) ?? 'claude-sonnet-5-5',

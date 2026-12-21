@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEMO, SlideEntry, SlideMetadata, isFsPath, listSlides, openSlide, setSlidesUser } from './api';
 import { allSlidesWithAnnotations, onAnnotationsSaved } from './storage';
 import { SyncState, onSyncState, signOutCleanup, startSync, stopSync } from './sync';
@@ -7,14 +7,21 @@ import Viewer from './Viewer';
 import { Theme, applyTheme, initialTheme } from './theme';
 import ThemeToggle from './ThemeToggle';
 import UploadBox from './UploadBox';
-import AuthModal from './AuthModal';
+import AuthPage from './AuthPage';
 import AccountPage from './AccountPage';
 import SlideTree from './SlideTree';
 import ErrorDialog from './ErrorDialog';
+import ContactPage from './ContactPage';
+import Loader from './Loader';
 import { AuthConfig, User, fetchConfig, fetchMe, logout } from './auth';
 
-// Comma-separated recipients; override at build time with VITE_CONTACT_EMAIL.
-const CONTACT = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) || 'aws@pathy.ai,oussama@pathy.ai';
+type Page = 'studio' | 'account' | 'contact';
+// The account and contact pages have their own address (pathy.ai/account, pathy.ai/contact), so they can be linked to.
+const PATHS: Record<Page, string> = { studio: '/', account: '/account', contact: '/contact' };
+const pageFromUrl = (): Page => {
+  const path = location.pathname.replace(/\/+$/, '');
+  return path === PATHS.account ? 'account' : path === PATHS.contact ? 'contact' : 'studio';
+};
 
 /** Readable slide label: drops the file extension and tidies separators; the full name stays in the tooltip. */
 const shortName = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || name;
@@ -46,9 +53,25 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [user, setUser] = useState<User | null>(null);
-  const [page, setPage] = useState<'studio' | 'account'>('studio');
+  const [page, setPage] = useState<Page>(pageFromUrl);
+  const studioSearch = useRef(''); // the studio's query (e.g. ?open=…), put back when coming back to it
+  /** Show a page and give it its address. `replace`: no new history entry (used after signing in). */
+  const go = (p: Page, replace = false) => {
+    if (page === 'studio') studioSearch.current = location.search;
+    setPage(p);
+    const url = PATHS[p] + (p === 'studio' ? studioSearch.current : '');
+    if (location.pathname + location.search !== url) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+  };
+  useEffect(() => {
+    const onPop = () => setPage(pageFromUrl());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   const [authCfg, setAuthCfg] = useState<AuthConfig | null>(null);
-  const [authModal, setAuthModal] = useState<{ reason?: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(DEMO); // false until the server said who is signed in
+  // What the sign-in page opens with: the tab, and why we ask (e.g. "keep your annotations").
+  const [authIntent, setAuthIntent] = useState<{ mode: 'signin' | 'signup'; reason?: string }>({ mode: 'signin' });
+  const openAuth = (mode: 'signin' | 'signup', reason?: string) => { setAuthIntent({ mode, reason }); go('account'); };
   const [sync, setSync] = useState<SyncState>('idle');
   useEffect(() => onSyncState(setSync), []);
   useEffect(() => applyTheme(theme), [theme]);
@@ -57,7 +80,7 @@ export default function App() {
   useEffect(() => {
     if (DEMO) return;
     fetchConfig().then(setAuthCfg).catch(() => setAuthCfg(null));
-    fetchMe().then(setUser).catch(() => setUser(null));
+    fetchMe().then(setUser).catch(() => setUser(null)).finally(() => setAuthChecked(true));
     const q = new URLSearchParams(location.search);
     if (q.has('verified') || q.has('verify_error')) {
       if (q.has('verified')) { flash('Email confirmed. You are signed in.'); fetchMe().then(setUser).catch(() => {}); }
@@ -82,7 +105,9 @@ export default function App() {
     flash(DEMO ? 'Annotations stay in this browser tab only.' : 'Annotations are saved only in this browser. Create your Pathy account to keep them.');
   }), [user]);
 
-  const refresh = () => listSlides().then(setSlides).catch(e => setError(e.message));
+  // Until the first list arrives, the sidebar shows a loader (not "No slides found"): a sleeping slide server takes a few seconds.
+  const [listed, setListed] = useState(false);
+  const refresh = () => listSlides().then(setSlides).catch(e => setError(e.message)).finally(() => setListed(true));
   // Whoever is signed in decides which fs-slides folder is read and written; re-list when that changes.
   useEffect(() => {
     setSlidesUser(user);
@@ -156,18 +181,22 @@ export default function App() {
             <button className={`account-btn ${user ? 'in' : ''}`}
                     title={user ? `Your account (${user.email})` : 'Sign up or sign in'}
                     aria-label={user ? 'Open your account' : 'Sign up or sign in'}
-                    onClick={() => user ? setPage('account') : setAuthModal({})}>
+                    onClick={() => user ? go('account') : openAuth('signin')}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" /></svg>
               <span className="account-label">{user ? (user.name?.trim() || user.email) : 'Sign in'}</span>
             </button>
           )}
         </div>
       </header>
-      {page === 'account' && user && (
-        <AccountPage user={user} slides={slides} onBack={() => setPage('studio')}
-                     onSignOut={async () => { await logout().catch(() => {}); signOutCleanup(); setUser(null); setPage('studio'); setReloadKey(k => k + 1); flash('Signed out'); }} />
-      )}
-      <div className="body" hidden={page === 'account' && !!user}>
+      {page === 'account' && (user
+        ? <AccountPage user={user} slides={slides} onBack={() => go('studio')}
+                       onSignOut={async () => { await logout().catch(() => {}); signOutCleanup(); setUser(null); go('studio'); setReloadKey(k => k + 1); flash('Signed out'); }} />
+        : !authChecked
+          ? <div className="account-page"><Loader label="Loading your account…" slowLabel="The server is waking up. This can take a few seconds." /></div>
+          : <AuthPage key={`${authIntent.mode}:${authIntent.reason ?? ''}`} reason={authIntent.reason} initialMode={authIntent.mode} config={authCfg} demo={DEMO}
+                      onBack={() => go('studio')} onAuthed={u => { setUser(u); go('studio', true); flash(`Signed in as ${u.email}`); }} />)}
+      {page === 'contact' && <ContactPage user={user} demo={DEMO} onBack={() => go('studio')} />}
+      <div className="body" hidden={page !== 'studio'}>
         <button className={`sidebar-handle ${sidebarOpen ? 'open' : ''}`} onClick={toggleSidebar} aria-expanded={sidebarOpen}
                 title={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}
                 aria-label={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}>
@@ -188,12 +217,12 @@ export default function App() {
                 <strong>Saved only in this browser</strong>
                 <span>{DEMO ? 'Demo mode: annotations stay in this browser tab and disappear when you close it.'
                   : 'Your annotations stay in this browser tab and disappear when you close it. Sign up to keep them in your account.'}</span>
-                {!DEMO && authCfg && <button className="primary" onClick={() => setAuthModal({ reason: 'Create your Pathy account to keep your annotations and use the AI.' })}>Sign up free</button>}
+                {!DEMO && authCfg && <button className="primary" onClick={() => openAuth('signup', 'Keep your annotations in your account and use the AI.')}>Sign up free</button>}
               </div>
             )}
           </div>)}
           <div className="sidebar-scroll">
-          {(['mine', 'public'] as const).map(scope => {
+          {!listed ? <Loader className="sidebar-loader" size={40} label="Loading slides…" /> : (['mine', 'public'] as const).map(scope => {
             if (scope === 'mine' && DEMO) return null; // no backend, no personal slides
             const list = slides.filter(x => (x.scope ?? 'public') === scope);
             return (
@@ -209,7 +238,7 @@ export default function App() {
                 {scope === 'mine' && !user && (
                   <p className="muted empty-note">
                     Create an account to persist your slides across devices.
-                    {authCfg && <> <a href="#" onClick={e => { e.preventDefault(); setAuthModal({ reason: 'Create your Pathy account to keep your slides across devices.' }); }}>Sign up free</a></>}
+                    {authCfg && <> <a href="/account" onClick={e => { e.preventDefault(); openAuth('signup', 'Keep your slides across devices.'); }}>Sign up free</a></>}
                   </p>
                 )}
                 {scope === 'mine' && user && list.length === 0 && (
@@ -242,25 +271,21 @@ export default function App() {
           )}
         </aside>
         <main>
-          {loading && <div className="overlay">Opening slide…</div>}
+          {loading && <div className="overlay busy"><Loader label="Opening slide…" /></div>}
           {current
             ? <Viewer slide={current} onCount={setCount} reloadKey={reloadKey} user={user} ai={DEMO ? null : authCfg}
-                    onRequireAuth={reason => setAuthModal({ reason })} onSignedOut={() => setUser(null)} onError={setError} onNotice={flash} />
+                    onRequireAuth={reason => openAuth('signin', reason)} onSignedOut={() => setUser(null)} onError={setError} onNotice={flash} />
             : <div className="empty">
                 <UploadBox large onUploaded={onUploaded} onError={setError} />
                 <p className="muted">…or pick a public slide from the list.</p>
               </div>}
         </main>
       </div>
-      {authModal && (
-        <AuthModal reason={authModal.reason} config={authCfg} onClose={() => setAuthModal(null)}
-                   onAuthed={u => { setUser(u); setAuthModal(null); flash(`Signed in as ${u.email}`); }} />
-      )}
       {error && <ErrorDialog message={error} onClose={() => setError('')} />}
       {toast && <div className="toast" role="status">{toast}</div>}
       <footer>
         <span>© {new Date().getFullYear()} Pathy. All rights reserved.</span>
-        <a href={`mailto:${CONTACT}`}>Contact</a>
+        <a href="/contact" onClick={e => { e.preventDefault(); go('contact'); }}>Contact</a>
       </footer>
     </div>
   );

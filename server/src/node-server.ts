@@ -9,6 +9,7 @@ const missing: string[] = [];
 if (!cfg.databaseUrl) missing.push('DATABASE_URL (users and saved annotations)');
 if (!cfg.resendApiKey) missing.push('RESEND_API_KEY (confirmation emails)');
 if (!cfg.googleClientId) missing.push('GOOGLE_CLIENT_ID (Google sign-in)');
+if (cfg.contactEmails.length === 0) missing.push('CONTACT_EMAILS (contact form)');
 if (!cfg.anthropicApiKey && !(cfg.llmBaseUrl && cfg.llmModel)) missing.push('ANTHROPIC_API_KEY or LLM_BASE_URL+LLM_MODEL (AI chat)');
 if (!cfg.anthropicApiKey && cfg.llmBaseUrl && cfg.llmModel) console.log(`[config] AI chat uses the OpenAI-compatible backend ${cfg.llmBaseUrl} (model ${cfg.llmModel}).`);
 if (missing.length) {

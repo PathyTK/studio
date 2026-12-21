@@ -104,17 +104,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .modal { position: relative; width: min(400px, 100%); max-height: 92vh; overflow: auto; padding: 28px 28px 22px; border-radius: 16px; background: var(--surface); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--modal-shadow); }
 .modal h2 { margin: 0 0 6px; }
 .modal-close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: 22px; line-height: 1; }
-.modal form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.modal label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
-.modal input { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--modal-input-border); background: var(--modal-input-bg); color: var(--text-strong); font-size: 14px; }
-.modal input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
-.modal .err, .ai-panel .err { color: var(--error-text); font-size: 13px; margin: 0; }
-.modal .ok { color: #1a9d57; }
-.modal .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-card .err, .ai-panel .err { color: var(--error-text); font-size: 13px; margin: 0; }
+.account-card .ok { color: #1a9d57; }
+.account-card .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .modal .wide, .ai-panel .wide { width: 100%; padding: 10px; }
-.modal .switch { text-align: center; font-size: 13px; color: var(--text-muted); margin: 14px 0 0; }
-.modal .switch a { color: var(--accent); }
-.auth-tabs { display: flex; padding: 4px; margin: 0 28px 16px 0; border: 1px solid var(--border-strong); border-radius: 12px; }
+.auth-tabs { display: flex; padding: 4px; margin: 16px 0; border: 1px solid var(--border-strong); border-radius: 12px; }
 .auth-tabs button { flex: 1; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); font-size: 15px; }
 .auth-tabs button:hover { background: var(--sidebar-hover-bg); }
 .auth-tabs button.active { background: var(--sidebar-active-bg); color: var(--text-strong); }
@@ -265,3 +259,33 @@ aside.sidebar[hidden] { display: none; }
 .account-stats strong { font-size: 26px; font-variant-numeric: tabular-nums; }
 .account-stats span { font-size: 12px; color: var(--text-muted); }
 .account-card .wide { width: 100%; padding: 10px; }
+
+/* Pathy mark and loaders. The slide servers sleep when nobody uses them and take a few seconds to wake up. */
+.pathy-mark { isolation: isolate; overflow: visible; flex: none; }
+.pathy-mark path { mix-blend-mode: multiply; }
+.pathy-mark.animated path { animation: pathy-lift 1.4s ease-in-out infinite; }
+.pathy-mark.animated path:nth-child(2) { animation-delay: .14s; }
+.pathy-mark.animated path:nth-child(3) { animation-delay: .28s; }
+@keyframes pathy-lift { 0%, 50%, 100% { transform: translateY(0); } 25% { transform: translateY(-24px); } }
+@keyframes pathy-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .pathy-mark.animated path { animation-name: pathy-pulse; animation-duration: 2s; } }
+.loader { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; color: var(--text-muted); }
+.loader-label { font-weight: 700; color: var(--text-strong); }
+.loader-slow { max-width: 260px; font-size: 12px; line-height: 1.4; }
+.sidebar-loader { padding: 32px 8px; }
+.sidebar-loader .loader-label { font-size: 13px; }
+/* Opening another slide: dim the one on screen */
+.overlay.busy { z-index: 20; background: color-mix(in srgb, var(--wsi-viewer-bg) 94%, transparent); backdrop-filter: blur(3px); }
+
+/* Contact and sign-in pages (same card as the account page) */
+.contact-card h2, .auth-card h2 { margin: 0 0 4px; }
+.auth-card h2 + p { margin: 0; }
+.page-form { display: flex; flex-direction: column; gap: 12px; }
+.page-form > p { margin: 0; }
+.page-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
+.page-form input, .page-form textarea { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--modal-input-border); background: var(--modal-input-bg); color: var(--text-strong); font: inherit; font-size: 14px; }
+.page-form textarea { resize: vertical; min-height: 160px; line-height: 1.45; }
+.page-form input:focus, .page-form textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.page-form .char-count { align-self: flex-end; font-size: 11px; font-variant-numeric: tabular-nums; }
+.contact-sent p { margin: 8px 0; }
+.auth-card { width: min(440px, 100%); }
