@@ -7,8 +7,9 @@ unlocks saved annotations and the AI chat. Two deployments share one codebase:
 LOCAL (docker-compose)                              PRODUCTION (Vercel + Cloud Run)
 browser -> studio (nginx + React)                   browser -> Vercel
              |-- /api/auth|annotations|ai -> server            |-- static React app
-             |-- /api/slides|open|tile|upload -> rslides       |-- /api/*  Vercel Function (api/) -> Postgres (Neon)
-server -> Postgres (container)                                  `-- slides: browser calls rslides on Cloud Run directly
+             |-- /api/fs/* -> fs-slides (uploads)              |-- /api/*  Vercel Function (api/) -> Postgres (Neon)
+             |-- /api/slides|open|tile -> rslides              `-- slides: the browser calls Cloud Run directly:
+server -> Postgres (container)                                     rslides (public slides), fs-slides (uploads)
 ```
 
 - `studio/` – Vite + React + TypeScript, OpenSeadragon + Annotorious. Locally nginx serves the build and proxies `/api` (same origin).
@@ -54,12 +55,12 @@ A 3B model on CPU is slow (about a minute per answer) and far weaker than Claude
 Tests: `docker build --progress=plain --target test server` (22 tests, real Postgres engine in memory). Demo mode has no backend, so no sign-in or AI there.
 
 ## Private slides (fs-slides) and tokens
-`fs-slides` (branch `pathy-3.0` of its repo) no longer uses Auth0. Signed-in studio users get a **15-minute HS256 token** from `POST /api/auth/slides-token` (claims `iss: pathy-studio`, `aud: fs-slides`, `sub`, `email`) and send it as `Authorization: Bearer ...`; fs-slides verifies it with the shared `SLIDES_TOKEN_SECRET` (same value on both sides, `openssl rand -base64 48`, never committed). The verified email is the user's folder `slides/<email>/`, so addresses that could escape a folder are refused at sign-up, at token issue and again in fs-slides. `/api/admin/fs` (lists every user) is limited to `ADMIN_EMAILS` (nobody by default). The studio UI does not list private slides yet.
+`fs-slides` (branch `pathy-3.0` of its repo) no longer uses Auth0. Signed-in studio users get a **15-minute HS256 token** from `POST /api/auth/slides-token` (claims `iss: pathy-studio`, `aud: fs-slides`, `sub`, `email`) and send it as `Authorization: Bearer ...`; fs-slides verifies it with the shared `SLIDES_TOKEN_SECRET` (same value on both sides, `openssl rand -base64 48`, never committed). The verified email is the user's folder `slides/<email>/`, so addresses that could escape a folder are refused at sign-up, at token issue and again in fs-slides. `/api/admin/fs` (lists every user) is limited to `ADMIN_EMAILS` (nobody by default). The studio lists a user's own slides under *Your slides*. In production the secret is kept in Secret Manager on GCP and set on the Vercel project (see *Google Cloud Run*).
 
 `rslides` has no authentication of its own, so it only serves the folders in `ALLOWED_SLIDE_PREFIXES` (default `public,sessions`) and answers 403 for anything else (e.g. `slides/<email>/...`). Set it to `*` only when rslides sits behind something that authenticates.
 
-## Deploy on Vercel (everything except the slide renderer)
-Vercel hosts the React app, the API (`api/`, serverless) and, via its Storage tab, the Postgres database. Only `rslides` (Rust + OpenSlide + big files) stays elsewhere, e.g. Cloud Run.
+## Deploy on Vercel (everything except the slide services)
+Vercel hosts the React app, the API (`api/`, serverless) and, via its Storage tab, the Postgres database. Only the slide services `rslides` and `fs-slides` (Rust + OpenSlide + big files) stay elsewhere, e.g. Cloud Run (see *Google Cloud Run*).
 
 1. **Import** `PathyTK/studio` at vercel.com/new. Keep **Root Directory** `./`; `vercel.json` sets install, build and output. (Needs the Vercel GitHub app on the `PathyTK` org.)
 2. **Create the database**: project **Storage** tab -> **Create Database** -> **Neon (Postgres)** -> connect it to the project. Vercel injects `DATABASE_URL` / `POSTGRES_URL` for you. The tables are created automatically on the first request.
@@ -68,12 +69,14 @@ Vercel hosts the React app, the API (`api/`, serverless) and, via its Storage ta
 | Variable | Value |
 |---|---|
 | `VITE_RENDERING_API` | Base URL of your rslides service, e.g. `https://rslides-xxxx.europe-west1.run.app` (build-time). Without it the build falls back to the demo. |
+| `VITE_FS_SLIDES_API` | Base URL of your fs-slides service, e.g. `https://fs-slides-xxxx.europe-west1.run.app` (build-time). The browser sends uploads, *Your slides* and the tiles of uploaded slides there. Without it, uploads do not work on Vercel. |
+| `SLIDES_TOKEN_SECRET` | The same value as `SLIDES_TOKEN_SECRET` on fs-slides (see *Google Cloud Run*). Without it, signed-in users get a guest folder that is deleted after 24 h. |
 | `APP_URL` | Your production URL (optional on Vercel: defaults to the project's production domain). Used in email links. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Confirmation emails. Verify your domain in Resend to email real users. |
 | `GOOGLE_CLIENT_ID` | Add the production URL under *Authorized JavaScript origins* of that OAuth client. |
 | `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, `AI_DAILY_LIMIT`) | AI chat. |
 
-4. **rslides must be reachable from browsers**: Cloud Run service with `--allow-unauthenticated`. CORS is already open (`GET/POST/PUT`, incl. `Content-Type`; redeploy rslides from the `pathy-3.0` branch for the `Content-Type` fix). Cloud Run caps HTTP/1 request bodies at 32 MB, so very large uploads need HTTP/2 or direct-to-bucket uploads.
+4. **rslides and fs-slides must be reachable from browsers**: Cloud Run services with `--allow-unauthenticated` (fs-slides checks the studio token or guest session itself). CORS is already open: rslides allows `GET/POST/PUT`, incl. `Content-Type` (redeploy rslides from the `pathy-3.0` branch for the `Content-Type` fix); fs-slides allows `GET/POST` with the `Authorization` and `X-Session-Id` headers. Cloud Run caps HTTP/1 request bodies at 32 MB: fs-slides uploads are sent in 8 MB chunks, so they stay under it.
 5. **Redeploy** after changing env vars. Preview deployments use their own URL: confirmation links point at `APP_URL`, so test sign-up on production.
 
 Notes: functions run with `maxDuration` 60 s (AI answers stream). Rate limits live in Postgres, so they hold across function instances. Use the **pooled** connection string. `VITE_DEMO=true` forces the backend-free demo.
@@ -106,7 +109,26 @@ gcloud run deploy rslides --source repos/rslides --memory 2Gi --cpu 2 --port 808
 # studio: only needs the rslides URL
 gcloud run deploy pathy-studio --source studio --port 8080 \
   --set-env-vars RSLIDES_URL=https://<rslides-url> --allow-unauthenticated
+
+# fs-slides (uploads). Once: create the token secret, let the service's account read it, copy it to Vercel.
+gcloud services enable secretmanager.googleapis.com
+openssl rand -base64 48 | tr -d '\n' | gcloud secrets create slides-token-secret --data-file=-
+gcloud secrets add-iam-policy-binding slides-token-secret --role=roles/secretmanager.secretAccessor \
+  --member=serviceAccount:<fs-slides service account>
+gcloud secrets versions access latest --secret=slides-token-secret | pbcopy   # paste as SLIDES_TOKEN_SECRET on Vercel, redeploy
+
+# fs-slides image: Cloud Run only runs amd64, so --platform linux/amd64 is required on an Apple Silicon Mac
+gcloud auth configure-docker <region>-docker.pkg.dev   # once per machine
+docker build --platform linux/amd64 -t <region>-docker.pkg.dev/<project>/<repo>/fslides:<tag> repos/fs-slides
+docker push <region>-docker.pkg.dev/<project>/<repo>/fslides:<tag>
+gcloud run deploy fs-slides --image <region>-docker.pkg.dev/<project>/<repo>/fslides:<tag> --allow-unauthenticated \
+  --add-volume name=slides,type=cloud-storage,bucket=<bucket> --add-volume-mount volume=slides,mount-path=/mnt/slides \
+  --set-env-vars SLIDE_DIR=/mnt/slides/slides,THUMBNAIL_DIR=/mnt/slides/thumbnails \
+  --set-secrets SLIDES_TOKEN_SECRET=slides-token-secret:latest
 ```
+fs-slides refuses to start without `SLIDES_TOKEN_SECRET` (min. 32 characters). It listens on the `PORT` that Cloud Run
+sets, unless `APP_PORT` is set. Later releases only need a new image: build, push, then
+`gcloud run deploy fs-slides --image <new image>`; the service keeps its variables, bucket mount and secret.
 If rslides is private, give the studio's service account `roles/run.invoker` and add an identity-token
 header in nginx (not done in this POC; simplest is to make rslides public or put both behind IAP).
 Contact link: `mailto:` to aws@pathy.ai and oussama@pathy.ai by default; override with build arg `VITE_CONTACT_EMAIL` (comma-separated).
