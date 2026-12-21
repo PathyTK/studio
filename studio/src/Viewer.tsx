@@ -24,10 +24,9 @@ interface Props {
   reloadKey: number; // bump to re-read annotations from storage (after a share link loads)
   user: User | null;
   ai: AuthConfig | null;          // null when the backend is unavailable (demo mode)
-  onRequireAuth: (reason: string) => void;
+  onAskAi: () => void;            // Ask AI needs a subscription: the app explains how to get it
   onSignedOut: () => void;
   onError?: (msg: string) => void; // shown to the user as a pop-up
-  onNotice?: (msg: string) => void; // short, non-blocking message (toast)
 }
 
 const icon = (d: React.ReactNode) => (
@@ -53,7 +52,7 @@ class PathyTileSource extends (OpenSeadragon as any).TileSource {
   }
 }
 
-export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireAuth, onSignedOut, onError, onNotice }: Props) {
+export default function Viewer({ slide, onCount, reloadKey, user, ai, onAskAi, onSignedOut, onError }: Props) {
   const onErrorRef = useRef(onError); onErrorRef.current = onError;
   const [aiOpen, setAiOpen] = useState(false);
   const [selected, setSelected] = useState<any>(null);
@@ -189,12 +188,6 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
     if (selected) { const c = captureAnnotation(v, selected, slide); if (c) ctx.annotation = c; }
     return ctx;
   };
-  const toggleAi = () => {
-    if (!user) return onRequireAuth('Sign in, or create a free account, to chat with the AI about your slides.');
-    // The chat is not released yet: signed-in users get a heads-up instead of the panel.
-    onNotice?.('We are working on this feature');
-  };
-
   // Shortcuts: V pan, R rectangle, P polygon (ignored while typing in the annotation editor)
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -266,7 +259,7 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onRequireA
         {zoomInfo}
       </div>
       {ai && (
-        <button className={`ai-launch primary ${aiOpen ? 'on' : ''}`} onClick={toggleAi} title={user ? 'AI assistant for this slide (coming soon)' : 'Sign in to use the AI'}>
+        <button className={`ai-launch primary ${aiOpen ? 'on' : ''}`} onClick={onAskAi} title="AI assistant for this slide">
           {icon(<><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 3v4M17 5h4M5 17v4M3 19h4" /></>)}
           Ask AI
         </button>

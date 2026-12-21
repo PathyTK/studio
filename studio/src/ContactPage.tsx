@@ -1,14 +1,14 @@
 import { FormEvent, useState } from 'react';
 import { User, sendContact } from './auth';
 
-interface Props { user: User | null; demo: boolean; onBack: () => void }
+interface Props { user: User | null; demo: boolean; initialSubject?: string; onBack: () => void }
 
 const MAX_SUBJECT = 200;
 const MAX_MESSAGE = 5000;
 
 /** Contact form: the server emails the message to the Pathy team. */
-export default function ContactPage({ user, demo, onBack }: Props) {
-  const [subject, setSubject] = useState('');
+export default function ContactPage({ user, demo, initialSubject = '', onBack }: Props) {
+  const [subject, setSubject] = useState(initialSubject);
   const [message, setMessage] = useState('');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);

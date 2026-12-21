@@ -12,6 +12,7 @@ import AccountPage from './AccountPage';
 import SlideTree from './SlideTree';
 import ErrorDialog from './ErrorDialog';
 import ContactPage from './ContactPage';
+import AskAiDialog from './AskAiDialog';
 import Loader from './Loader';
 import { AuthConfig, User, fetchConfig, fetchMe, logout } from './auth';
 
@@ -72,6 +73,9 @@ export default function App() {
   // What the sign-in page opens with: the tab, and why we ask (e.g. "keep your annotations").
   const [authIntent, setAuthIntent] = useState<{ mode: 'signin' | 'signup'; reason?: string }>({ mode: 'signin' });
   const openAuth = (mode: 'signin' | 'signup', reason?: string) => { setAuthIntent({ mode, reason }); go('account'); };
+  const [contactSubject, setContactSubject] = useState(''); // filled in when the contact page is opened for a reason (Ask AI)
+  const openContact = (subject = '') => { setContactSubject(subject); go('contact'); };
+  const [askAi, setAskAi] = useState(false); // the Ask AI subscription pop-up
   const [sync, setSync] = useState<SyncState>('idle');
   useEffect(() => onSyncState(setSync), []);
   useEffect(() => applyTheme(theme), [theme]);
@@ -206,7 +210,7 @@ export default function App() {
           ? <div className="account-page"><Loader label="Loading your account…" slowLabel="The server is waking up. This can take a few seconds." /></div>
           : <AuthPage key={`${authIntent.mode}:${authIntent.reason ?? ''}`} reason={authIntent.reason} initialMode={authIntent.mode} config={authCfg} demo={DEMO}
                       onBack={() => go('studio')} onAuthed={u => { setUser(u); go('studio', true); flash(`Signed in as ${u.email}`); }} />)}
-      {page === 'contact' && <ContactPage user={user} demo={DEMO} onBack={() => go('studio')} />}
+      {page === 'contact' && <ContactPage key={contactSubject} initialSubject={contactSubject} user={user} demo={DEMO} onBack={() => go('studio')} />}
       <div className="body" hidden={page !== 'studio'}>
         <button className={`sidebar-handle ${sidebarOpen ? 'open' : ''}`} onClick={toggleSidebar} aria-expanded={sidebarOpen}
                 title={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}
@@ -228,7 +232,7 @@ export default function App() {
                 <strong>Saved only in this browser</strong>
                 <span>{DEMO ? 'Demo mode: annotations stay in this browser tab and disappear when you close it.'
                   : 'Your annotations stay in this browser tab and disappear when you close it. Sign up to keep them in your account.'}</span>
-                {!DEMO && authCfg && <button className="primary" onClick={() => openAuth('signup', 'Keep your annotations in your account and use the AI.')}>Sign up free</button>}
+                {!DEMO && authCfg && <button className="primary" onClick={() => openAuth('signup', 'Keep your annotations in your account.')}>Sign up free</button>}
               </div>
             )}
           </div>)}
@@ -285,7 +289,7 @@ export default function App() {
           {loading && <div className="overlay busy"><Loader label="Opening slide…" /></div>}
           {current
             ? <Viewer slide={current} onCount={setCount} reloadKey={reloadKey} user={user} ai={DEMO ? null : authCfg}
-                    onRequireAuth={reason => openAuth('signin', reason)} onSignedOut={() => setUser(null)} onError={setError} onNotice={flash} />
+                    onAskAi={() => setAskAi(true)} onSignedOut={() => setUser(null)} onError={setError} />
             : <div className="empty">
                 <UploadBox large onUploaded={onUploaded} onError={setError} />
                 <p className="muted">…or pick a public slide from the list.</p>
@@ -293,10 +297,11 @@ export default function App() {
         </main>
       </div>
       {error && <ErrorDialog message={error} onClose={() => setError('')} />}
+      {askAi && <AskAiDialog onClose={() => setAskAi(false)} onContact={() => { setAskAi(false); openContact('Ask AI subscription'); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
       <footer>
         <span>© {new Date().getFullYear()} Pathy. All rights reserved.</span>
-        <a href="/contact" onClick={e => { e.preventDefault(); go('contact'); }}>Contact</a>
+        <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a>
       </footer>
     </div>
   );

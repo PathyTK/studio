@@ -118,6 +118,12 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .error-dialog p { margin: 0 0 18px; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
 .error-dialog .modal-close { width: 44px; height: 44px; top: 6px; right: 6px; }
 .error-dialog .wide { min-height: 48px; font-size: 16px; }
+.notice-dialog { text-align: center; }
+.notice-dialog .notice-icon { color: var(--accent); margin-bottom: 6px; }
+.notice-dialog p { margin: 0 0 18px; font-size: 16px; line-height: 1.45; }
+.notice-dialog .modal-close { width: 44px; height: 44px; top: 6px; right: 6px; }
+.notice-dialog .wide { min-height: 44px; font-size: 15px; }
+.notice-dialog .wide + .wide { margin-top: 8px; }
 .google-btn { display: flex; justify-content: center; margin: 14px 0 4px; min-height: 44px; }
 .or { display: flex; align-items: center; gap: 14px; color: var(--text-muted); font-size: 12px; letter-spacing: .1em; margin-top: 8px; }
 .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
