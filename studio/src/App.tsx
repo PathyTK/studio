@@ -139,11 +139,21 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', h);
   }, [user]);
 
+  const opening = useRef(0); // the latest open(): an older, slower one must not replace it, or reopen a slide after going home
   const open = async (path: string) => {
+    const n = ++opening.current;
     setError(''); setLoading(true);
-    try { setCurrent(await openSlide(path)); }
-    catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
+    try { const s = await openSlide(path); if (n === opening.current) setCurrent(s); }
+    catch (e) { if (n === opening.current) setError((e as Error).message); }
+    finally { if (n === opening.current) setLoading(false); }
+  };
+
+  /** The logo: back to the start screen, with no slide open, from any page. */
+  const goHome = () => {
+    opening.current++; setLoading(false); setCurrent(null);
+    studioSearch.current = '';
+    setPage('studio');
+    if (location.pathname + location.search !== '/') history.pushState(null, '', '/');
   };
 
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 4000); };
@@ -160,10 +170,11 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="topbar-brand">
-          <img className="logo" src="/logo.png" alt="Pathy logo" />
-          <span className="logo-text" role="img" aria-label="Pathy" />
-        </div>
+        <a className="topbar-brand" href="/" aria-label="Pathy home page"
+           onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goHome(); }}>
+          <img className="logo" src="/logo.png" alt="" />
+          <span className="logo-text" aria-hidden />
+        </a>
         <div className="topbar-context">
           {DEMO ? <span className="muted">DEMO MODE · static sample images, no backend</span>
             : current && page === 'studio' && (<>

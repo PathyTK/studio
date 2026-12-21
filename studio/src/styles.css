@@ -4,7 +4,7 @@ html, body, #root { height: 100%; margin: 0; }
 body { font-size: 14px; }
 .app { display: flex; flex-direction: column; height: 100%; }
 .topbar { display: flex; gap: 14px; align-items: center; padding: 0 max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left)); height: 60px; background: var(--header-bg); border-bottom: 1px solid var(--header-divider); }
-.topbar-brand { display: flex; align-items: center; gap: 10px; flex: none; }
+.topbar-brand { display: flex; align-items: center; gap: 10px; flex: none; color: inherit; text-decoration: none; border-radius: 8px; }
 .topbar-context { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 8px; }
 .ctx-label { flex: none; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); }
 .ctx-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
