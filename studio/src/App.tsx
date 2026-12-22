@@ -15,17 +15,17 @@ import ContactPage from './ContactPage';
 import AskAiDialog from './AskAiDialog';
 import Loader from './Loader';
 import { currentPath, slideSource } from './public-slides';
-import { AuthConfig, User, fetchConfig, fetchMe, logout } from './auth';
+import { AiStatus, AuthConfig, User, fetchAiStatus, fetchConfig, fetchMe, logout, track } from './auth';
+import PlansPage from './PlansPage';
 
-type Page = 'studio' | 'account' | 'contact';
-// The account and contact pages have their own address (pathy.ai/account, pathy.ai/contact), so they can be linked to.
-const PATHS: Record<Page, string> = { studio: '/', account: '/account', contact: '/contact' };
+type Page = 'studio' | 'account' | 'contact' | 'plans';
+// The account, contact and plans pages have their own address (pathy.ai/account, …), so they can be linked to.
+const PATHS: Record<Page, string> = { studio: '/', account: '/account', contact: '/contact', plans: '/plans' };
 const pageFromUrl = (): Page => {
   const path = location.pathname.replace(/\/+$/, '');
-  return path === PATHS.account ? 'account' : path === PATHS.contact ? 'contact' : 'studio';
+  return path === PATHS.account ? 'account' : path === PATHS.contact ? 'contact' : path === PATHS.plans ? 'plans' : 'studio';
 };
 
-/** Readable slide label: drops the file extension and tidies separators; the full name stays in the tooltip. */
 // Below these widths the slide list stops pushing the viewer aside: a drawer over it (tablet), a bottom sheet (phone).
 const COMPACT = '(max-width: 1023px)', PHONE = '(max-width: 760px)';
 const useMedia = (q: string) => {
@@ -37,6 +37,7 @@ const storedSidebarOpen = () => { try { return localStorage.getItem('pathy.sideb
 // A link that opens a slide right away: on small screens, show that slide rather than the list.
 const hasDeepLink = () => new URLSearchParams(location.search).has('open') || location.hash.startsWith('#share=');
 
+/** Readable slide label: drops the file extension and tidies separators; the full name stays in the tooltip. */
 const shortName = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || name;
 
 export default function App() {
@@ -100,7 +101,19 @@ export default function App() {
   const openAuth = (mode: 'signin' | 'signup', reason?: string) => { setAuthIntent({ mode, reason }); go('account'); };
   const [contactSubject, setContactSubject] = useState(''); // filled in when the contact page is opened for a reason (Ask AI)
   const openContact = (subject = '') => { setContactSubject(subject); go('contact'); };
-  const [askAi, setAskAi] = useState(false); // the Ask AI subscription pop-up
+  const [focusAiKey, setFocusAiKey] = useState(false); // "Use my API key": the account page scrolls to the key field
+  useEffect(() => { if (page !== 'account') setFocusAiKey(false); }, [page]);
+  const openAiKey = () => { if (!user) return openAuth('signup', 'Sign up, then add your Claude API key.'); setFocusAiKey(true); go('account'); };
+  /** Ask AI: open the panel when the user has a key or a paid plan; otherwise explain how to get AI. */
+  const askAi = async (): Promise<AiStatus | null> => {
+    if (user) {
+      try { const s = await fetchAiStatus(); if (s.access) return s; }
+      catch { /* show the options instead */ }
+    }
+    track('askai_open'); setAskAiOpen(true);
+    return null;
+  };
+  const [askAiOpen, setAskAiOpen] = useState(false); // the Ask AI pop-up: how to get AI
   const [sync, setSync] = useState<SyncState>('idle');
   useEffect(() => onSyncState(setSync), []);
   useEffect(() => applyTheme(theme), [theme]);
@@ -231,13 +244,15 @@ export default function App() {
         </div>
       </header>
       {page === 'account' && (user
-        ? <AccountPage user={user} slides={slides} onBack={() => go('studio')} onContact={() => openContact('Ask AI subscription')}
+        ? <AccountPage user={user} slides={slides} demo={DEMO} focusAiKey={focusAiKey} onBack={() => go('studio')} onPlans={() => go('plans')}
                        onSignOut={async () => { await logout().catch(() => {}); signOutCleanup(); setUser(null); go('studio'); setReloadKey(k => k + 1); flash('Signed out'); }} />
         : !authChecked
           ? <div className="account-page"><Loader label="Loading your account…" slowLabel="The server is waking up. This can take a few seconds." /></div>
           : <AuthPage key={`${authIntent.mode}:${authIntent.reason ?? ''}`} reason={authIntent.reason} initialMode={authIntent.mode} config={authCfg} demo={DEMO}
                       onBack={() => go('studio')} onAuthed={u => { setUser(u); go('studio', true); flash(`Signed in as ${u.email}`); }} />)}
       {page === 'contact' && <ContactPage key={contactSubject} initialSubject={contactSubject} user={user} demo={DEMO} onBack={() => go('studio')} />}
+      {page === 'plans' && <PlansPage user={user} demo={DEMO} premiumLimit={authCfg?.premiumMonthlyLimit ?? 300} onBack={() => go('studio')}
+                                      onSignUp={reason => openAuth('signup', reason)} onOwnKey={openAiKey} />}
       <div className="body" hidden={page !== 'studio'}>
         <button className={`sidebar-handle ${sidebarOpen ? 'open' : ''}`} onClick={toggleSidebar} aria-expanded={sidebarOpen}
                 title={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}
@@ -327,7 +342,7 @@ export default function App() {
             </div>
           )}
           {phone && (
-            <p className="sheet-footer">© {new Date().getFullYear()} Pathy · <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a></p>
+            <p className="sheet-footer">© {new Date().getFullYear()} Pathy · <a href="/plans" onClick={e => { e.preventDefault(); go('plans'); }}>Plans</a> · <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a></p>
           )}
           </div>
         </aside>
@@ -335,7 +350,7 @@ export default function App() {
           {loading && <div className="overlay busy"><Loader label="Opening slide…" /></div>}
           {current
             ? <Viewer slide={current} onCount={setCount} reloadKey={reloadKey} user={user} ai={DEMO ? null : authCfg}
-                    onAskAi={() => setAskAi(true)} onSignedOut={() => setUser(null)} onError={setError} />
+                    onAskAi={askAi} onSignedOut={() => setUser(null)} onError={setError} />
             : <div className="empty">
                 <UploadBox large onUploaded={onUploaded} onError={setError} />
                 <p className="muted">…or pick a public slide from the list.</p>
@@ -343,11 +358,17 @@ export default function App() {
         </main>
       </div>
       {error && <ErrorDialog message={error} onClose={() => setError('')} />}
-      {askAi && <AskAiDialog onClose={() => setAskAi(false)} onContact={() => { setAskAi(false); openContact('Ask AI subscription'); }} />}
+      {askAiOpen && <AskAiDialog onClose={() => setAskAiOpen(false)}
+        onPlans={() => { track('askai_plans'); setAskAiOpen(false); go('plans'); }}
+        onOwnKey={() => { track('askai_own_key'); setAskAiOpen(false); openAiKey(); }}
+        onContact={() => { track('askai_contact'); setAskAiOpen(false); openContact('Ask AI'); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
       <footer>
         <span>© {new Date().getFullYear()} Pathy. All rights reserved.</span>
-        <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a>
+        <span className="footer-links">
+          <a href="/plans" onClick={e => { e.preventDefault(); go('plans'); }}>Plans</a>
+          <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a>
+        </span>
       </footer>
     </div>
   );

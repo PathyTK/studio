@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'node:crypto';
 
 const N = 16384, R = 8, P = 1, KEYLEN = 64;
 const scrypt = (pw: string, salt: Buffer, n: number, r: number, p: number): Promise<Buffer> =>
@@ -22,3 +22,23 @@ export async function verifyPassword(password: string, stored: string | null): P
 
 export const randomToken = () => randomBytes(32).toString('base64url');
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+// Users' API keys at rest: AES-256-GCM under a key derived from a server secret (never stored in the database).
+// Format: v1.<iv>.<tag>.<ciphertext>, base64url parts.
+const keyOf = (secret: string) => createHash('sha256').update(`pathy-ai-key:${secret}`).digest();
+export function sealSecret(secret: string, plain: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', keyOf(secret), iv);
+  const ct = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return ['v1', iv, c.getAuthTag(), ct].map(x => (typeof x === 'string' ? x : x.toString('base64url'))).join('.');
+}
+/** The plain text, or null when the box was sealed with another secret or was tampered with. */
+export function openSecret(secret: string, sealed: string): string | null {
+  const [v, iv, tag, ct] = sealed.split('.');
+  if (v !== 'v1' || !iv || !tag || ct === undefined) return null;
+  try {
+    const d = createDecipheriv('aes-256-gcm', keyOf(secret), Buffer.from(iv, 'base64url'));
+    d.setAuthTag(Buffer.from(tag, 'base64url'));
+    return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8');
+  } catch { return null; }
+}

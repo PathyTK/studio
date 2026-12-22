@@ -59,3 +59,28 @@ export function contactEmail(subject: string, message: string, from: { email: st
 <p style="color:#666;font-size:13px">${esc(footer)}</p>`,
   };
 }
+
+export const PLAN_LABELS = { free: 'Free', premium: 'Premium', ultra: 'Ultra' } as const;
+export type Plan = keyof typeof PLAN_LABELS;
+
+/** A signed-in user asked for a paid plan: the team activates it by hand and answers within 24 hours. */
+export function planRequestEmail(user: { id: number; email: string; name: string | null; plan: Plan }, plan: Plan, premiumLimit: number) {
+  const who = user.name ? `${user.name} <${user.email}>` : user.email;
+  const what = plan === 'premium' ? `Premium (${premiumLimit} AI messages a month)` : 'Ultra (unlimited AI messages)';
+  const lines = [
+    'A user asked to upgrade their plan.',
+    '',
+    `User: ${who} (account #${user.id})`,
+    `Current plan: ${PLAN_LABELS[user.plan]}`,
+    `Requested plan: ${what}`,
+    `Sent: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    '',
+    'We told the user we will get back to them in less than 24 hours. Reply to this email to answer them.',
+    `To activate the plan: npm run admin -- plan ${user.email} ${plan}`,
+  ];
+  return {
+    subject: 'Upgrade Plan for user',
+    text: lines.join('\n'),
+    html: lines.map(l => (l ? `<p style="margin:0 0 6px">${esc(l)}</p>` : '<br>')).join('\n'),
+  };
+}

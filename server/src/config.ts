@@ -11,7 +11,8 @@ export interface Config {
   googleClientId?: string;
   anthropicApiKey?: string;
   anthropicModel: string;
-  aiDailyLimit: number;      // AI messages per user per UTC day
+  premiumMonthlyLimit: number; // AI messages a Premium user gets each calendar month (UTC) on Pathy's key; Ultra has no cap
+  aiKeySecret?: string;      // encrypts the Claude API keys users save (AES-256-GCM): openssl rand -base64 48
   // fs-slides (private slides) accepts tokens signed with this shared secret: openssl rand -base64 48
   slidesTokenSecret?: string;
   slidesTokenIssuer: string;
@@ -43,7 +44,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     googleClientId: opt(env.GOOGLE_CLIENT_ID),
     anthropicApiKey: opt(env.ANTHROPIC_API_KEY),
     anthropicModel: opt(env.ANTHROPIC_MODEL) ?? 'claude-sonnet-5-5',
-    aiDailyLimit: Number(opt(env.AI_DAILY_LIMIT) ?? 30),
+    premiumMonthlyLimit: Number(opt(env.AI_PREMIUM_MONTHLY_LIMIT) ?? 300),
+    aiKeySecret: opt(env.AI_KEY_SECRET),
     slidesTokenSecret: opt(env.SLIDES_TOKEN_SECRET),
     slidesTokenIssuer: opt(env.AUTH_ISSUER) ?? 'pathy-studio',
     slidesTokenAudience: opt(env.AUTH_AUDIENCE) ?? 'fs-slides',

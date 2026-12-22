@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, ChatMessage, streamChat } from './auth';
-import type { ChatContext } from './auth';
+import type { AiStatus, ChatContext } from './auth';
 
 interface Props {
   slideName: string;
   hasSelection: boolean;
   badge: string | null; // 'mock' or the local model's name; nothing for the real provider
-  dailyLimit: number;
+  status: AiStatus; // what the messages run on: own key, Premium (monthly allowance) or Ultra
   getContext: () => ChatContext; // fresh screenshot + selected annotation, taken when you send
   onClose: () => void;
   onSignedOut: () => void;
@@ -19,7 +19,7 @@ const QUICK = [
   { label: 'Opinion on my annotation', q: 'What is your opinion on the annotated region? Describe it and what it could represent.', needsSelection: true },
 ];
 
-export default function AiPanel({ slideName, hasSelection, badge, dailyLimit, getContext, onClose, onSignedOut }: Props) {
+export default function AiPanel({ slideName, hasSelection, badge, status, getContext, onClose, onSignedOut }: Props) {
   const [consent, setConsent] = useState(() => { try { return sessionStorage.getItem(CONSENT_KEY) === '1'; } catch { return false; } });
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -41,9 +41,9 @@ export default function AiPanel({ slideName, hasSelection, badge, dailyLimit, ge
     setInput(''); setError(''); setBusy(true);
     abort.current = new AbortController();
     try {
-      const rest = await streamChat(history.slice(-12), getContext(), chunk =>
+      const r = await streamChat(history.slice(-12), getContext(), chunk =>
         setMsgs(m => { const c = m.slice(); c[c.length - 1] = { role: 'assistant', content: c[c.length - 1].content + chunk }; return c; }), abort.current.signal);
-      if (rest !== null) setLeft(rest);
+      if (r.left !== null) setLeft(r.left);
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       const ae = e as ApiError;
@@ -96,7 +96,11 @@ export default function AiPanel({ slideName, hasSelection, badge, dailyLimit, ge
                     onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }} />
           <button className="primary" disabled={busy || !input.trim()}>Send</button>
         </form>
-        <div className="muted foot">{left !== null ? `${left} of ${dailyLimit} messages left today` : `${dailyLimit} messages per day`} · not a diagnosis</div>
+        <div className="muted foot">{
+          status.access === 'own_key' ? 'Using your Claude API key'
+          : status.plan === 'ultra' ? 'Ultra plan: unlimited messages'
+          : `${left ?? Math.max(0, status.premiumMonthlyLimit - status.usedThisMonth)} of ${status.premiumMonthlyLimit} messages left this month`
+        } · not a diagnosis</div>
       </>)}
     </aside>
   );

@@ -9,5 +9,5 @@
     "types": ["node"]
   },
   "include": ["api", "server/src"],
-  "exclude": ["server/src/node-server.ts"]
+  "exclude": ["server/src/node-server.ts", "server/src/admin.ts"]
 }

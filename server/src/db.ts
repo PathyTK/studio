@@ -77,6 +77,16 @@ CREATE TABLE IF NOT EXISTS rate_limits (            -- shared by all serverless 
   window_start DOUBLE PRECISION NOT NULL,
   count        INTEGER NOT NULL
 );
+-- Plans (free, premium, ultra: set by the team after a request) and the user's own Claude API key, sealed (crypto.ts).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_key_sealed TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_key_hint TEXT;   -- last 4 characters, to show which key is saved
+CREATE TABLE IF NOT EXISTS ui_events (               -- clicks we count to measure interest (Ask AI pop-up choices)
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 const ready = new WeakMap<Db, Promise<void>>();

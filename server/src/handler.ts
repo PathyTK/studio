@@ -2,14 +2,19 @@
 // Vercel calls it from api/[...path].ts; node-server.ts wraps it for Docker/local use. Tests call it directly.
 import type { Config } from './config.js';
 import { Db, ensureSchema, pgDb } from './db.js';
-import { hashPassword, randomToken, sha256, verifyPassword } from './crypto.js';
-import { EmailSender, contactEmail, makeEmailSender, verificationEmail } from './email.js';
+import { hashPassword, openSecret, randomToken, sealSecret, sha256, verifyPassword } from './crypto.js';
+import { EmailSender, Plan, contactEmail, makeEmailSender, planRequestEmail, verificationEmail } from './email.js';
 import { GoogleVerifier, makeGoogleVerifier } from './google.js';
-import { AiClient, AiMessage, ImageBlock, SYSTEM_PROMPT, makeAiClient } from './ai.js';
+import { AiClient, AiMessage, ImageBlock, KeyCheck, SYSTEM_PROMPT, checkAnthropicKey, makeAiClient, makeAnthropicClient } from './ai.js';
 import { allow } from './ratelimit.js';
 import { MIN_SECRET_LENGTH, isSafeFolderName, signSlidesToken } from './slides-token.js';
 
-export interface Deps { db: Db | null; sendEmail: EmailSender; verifyGoogle: GoogleVerifier | null; ai: AiClient | null }
+export interface Deps {
+  db: Db | null; sendEmail: EmailSender; verifyGoogle: GoogleVerifier | null;
+  ai: AiClient | null;                       // Pathy's own AI: answers Premium and Ultra users
+  userAi: (apiKey: string) => AiClient;      // Claude with the API key a user saved
+  checkAiKey: (apiKey: string) => Promise<KeyCheck>;
+}
 export type Handler = (req: Request) => Promise<Response>;
 
 const COOKIE = 'pathy_session';
@@ -23,8 +28,12 @@ const MAX_ANNOTATIONS_PER_SLIDE = 5000;
 const MAX_SLIDES_PER_USER = 300;
 const MAX_CONTACT_SUBJECT = 200;
 const MAX_CONTACT_MESSAGE = 5000;
+const PAID_PLANS: Plan[] = ['premium', 'ultra'];
+const KEY_RE = /^sk-ant-[A-Za-z0-9_-]{20,200}$/;
+// Clicks the app may report (POST /api/events): the choices in the Ask AI pop-up.
+const EVENTS = new Set(['askai_open', 'askai_plans', 'askai_own_key', 'askai_contact']);
 
-interface User { id: number; email: string; name: string | null; email_verified: boolean }
+interface User { id: number; email: string; name: string | null; email_verified: boolean; plan: Plan; ai_key_sealed: string | null; ai_key_hint: string | null }
 class HttpError extends Error { constructor(public status: number, public payload: Record<string, unknown>) { super(String(payload.error)); } }
 
 const json = (status: number, body: unknown, headers?: Headers) => {
@@ -33,7 +42,7 @@ const json = (status: number, body: unknown, headers?: Headers) => {
   return new Response(JSON.stringify(body), { status, headers: h });
 };
 const txt = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
-const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name });
+const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, plan: u.plan });
 // The last hop is the one our own proxy (Vercel / nginx) observed; earlier entries can be forged by the client.
 const clientIp = (req: Request) => req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || req.headers.get('x-real-ip') || 'unknown';
 
@@ -68,6 +77,8 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
     sendEmail: overrides.sendEmail ?? makeEmailSender(cfg),
     verifyGoogle: overrides.verifyGoogle === undefined ? (cfg.googleClientId ? makeGoogleVerifier(cfg.googleClientId) : null) : overrides.verifyGoogle,
     ai: overrides.ai === undefined ? makeAiClient(cfg) : overrides.ai,
+    userAi: overrides.userAi ?? ((k: string) => makeAnthropicClient(k, cfg.anthropicModel)),
+    checkAiKey: overrides.checkAiKey ?? checkAnthropicKey,
   };
   let db: Db | null = overrides.db ?? null;
   const getDb = async (): Promise<Db> => {
@@ -88,7 +99,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
     const token = cookieValue(req, COOKIE);
     if (!token) return null;
     const rows = await d.query<User>(
-      `SELECT u.id, u.email, u.name, u.email_verified FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.name, u.email_verified, u.plan, u.ai_key_sealed, u.ai_key_hint FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > $2`, [sha256(token), Date.now()]);
     return rows[0] ?? null;
   };
@@ -114,6 +125,11 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
     return u;
   };
 
+  // AI messages a user sent on Pathy's key this calendar month (UTC). Messages sent with their own key are not counted.
+  const usedThisMonth = async (d: Db, userId: number) => Number((await d.query<{ n: string | number | null }>(
+    'SELECT SUM(count) AS n FROM ai_usage WHERE user_id = $1 AND day LIKE $2', [userId, `${new Date().toISOString().slice(0, 7)}-%`]))[0]?.n ?? 0);
+  const ownKey = (u: User) => (u.ai_key_sealed && cfg.aiKeySecret ? openSecret(cfg.aiKeySecret, u.ai_key_sealed) : null);
+
   async function route(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -132,7 +148,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
         googleClientId: deps.verifyGoogle ? cfg.googleClientId ?? null : null,
         aiEnabled: deps.ai !== null, aiMock: deps.ai?.mock ?? false,
         aiProvider: deps.ai?.provider ?? null, aiModel: deps.ai?.model ?? null,
-        aiDailyLimit: cfg.aiDailyLimit,
+        aiOwnKeys: !!cfg.aiKeySecret, premiumMonthlyLimit: cfg.premiumMonthlyLimit,
       });
     }
 
@@ -152,7 +168,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       if (!EMAIL_RE.test(email) || !isSafeFolderName(email)) return json(400, { error: 'invalid_email' });
       if (password.length < 10 || password.length > 128) return json(400, { error: 'weak_password', message: 'Use 10 to 128 characters.' });
       await sweep(d);
-      const existing = (await d.query<User & { password_hash: string | null }>('SELECT id, email, name, email_verified FROM users WHERE email = $1', [email]))[0];
+      const existing = (await d.query<User & { password_hash: string | null }>('SELECT id, email, name, email_verified, plan, ai_key_sealed, ai_key_hint FROM users WHERE email = $1', [email]))[0];
       // Same answer whether or not the address is registered, so signup can't be used to discover accounts.
       try {
         const mailOk = () => allow(d, `mail:${email}`, 3600 * 1000, 5);
@@ -176,7 +192,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       if (!(await allow(d, `resend:${clientIp(req)}`, 15 * 60 * 1000, 20))) return json(429, { error: 'too_many_requests' });
       const b = await readBody(req);
       const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
-      const u = (await d.query<User>('SELECT id, email, name, email_verified FROM users WHERE email = $1', [email]))[0];
+      const u = (await d.query<User>('SELECT id, email, name, email_verified, plan, ai_key_sealed, ai_key_hint FROM users WHERE email = $1', [email]))[0];
       if (u && !u.email_verified && await allow(d, `mail:${email}`, 3600 * 1000, 5)) {
         try { await sendVerification(d, u); } catch (e) { console.error('resend failed', e); }
       }
@@ -202,7 +218,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       const b = await readBody(req);
       const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
       const password = typeof b.password === 'string' ? b.password : '';
-      const u = (await d.query<User & { password_hash: string | null }>('SELECT id, email, name, email_verified, password_hash FROM users WHERE email = $1', [email]))[0];
+      const u = (await d.query<User & { password_hash: string | null }>('SELECT id, email, name, email_verified, plan, ai_key_sealed, ai_key_hint, password_hash FROM users WHERE email = $1', [email]))[0];
       const ok = await verifyPassword(password, u?.password_hash ?? null);
       if (!u || !ok) return json(401, { error: 'invalid_credentials', message: 'Wrong email or password.' });
       if (!u.email_verified) return json(403, { error: 'email_not_verified', message: 'Confirm your email first. Check your inbox.' });
@@ -219,10 +235,10 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       let id;
       try { id = await deps.verifyGoogle(credential); } catch { return json(401, { error: 'invalid_google_token' }); }
       if (!id.emailVerified) return json(403, { error: 'google_email_unverified' });
-      let u = (await d.query<User>('SELECT id, email, name, email_verified FROM users WHERE google_sub = $1 OR email = $2', [id.sub, id.email]))[0];
+      let u = (await d.query<User>('SELECT id, email, name, email_verified, plan, ai_key_sealed, ai_key_hint FROM users WHERE google_sub = $1 OR email = $2', [id.sub, id.email]))[0];
       if (!u) {
         const r = await d.query<{ id: number }>('INSERT INTO users (email, name, email_verified, google_sub) VALUES ($1, $2, TRUE, $3) RETURNING id', [id.email, id.name ?? null, id.sub]);
-        u = { id: r[0].id, email: id.email, name: id.name ?? null, email_verified: true };
+        u = { id: r[0].id, email: id.email, name: id.name ?? null, email_verified: true, plan: 'free', ai_key_sealed: null, ai_key_hint: null };
       } else {
         // Google vouches for the address: link the account and treat the email as confirmed.
         await d.query('UPDATE users SET google_sub = COALESCE(google_sub, $1), email_verified = TRUE, name = COALESCE(name, $2) WHERE id = $3', [id.sub, id.name ?? null, u.id]);
@@ -315,12 +331,79 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       return json(200, { ok: true, count: b.annotations.length, updatedAt });
     }
 
+    // ---- plans: the team activates paid plans by hand (npm run admin -- plan <email> <plan>)
+    if (key === 'POST /api/plans/request') {
+      const u = await requireUser(d, req);
+      const b = await readBody(req);
+      const plan = b.plan as Plan;
+      if (!PAID_PLANS.includes(plan)) return json(400, { error: 'invalid_plan', message: 'Choose Premium or Ultra.' });
+      if (u.plan === plan) return json(400, { error: 'already_on_plan', message: 'You are already on this plan.' });
+      if (cfg.contactEmails.length === 0) return json(503, { error: 'contact_not_configured', message: 'Plan requests are not available right now. Use the contact page.' });
+      if (!(await allow(d, `plan:${u.id}`, 3600 * 1000, 3))) return json(429, { error: 'too_many_requests', message: 'You already sent a request. We will get back to you in less than 24 hours.' });
+      if (!(await allow(d, 'plan:all', 24 * 3600 * 1000, 50))) return json(429, { error: 'too_many_requests', message: 'Too many requests today. Try again tomorrow.' });
+      const m = planRequestEmail(u, plan, cfg.premiumMonthlyLimit);
+      try { await deps.sendEmail(cfg.contactEmails, m.subject, m.html, m.text, { replyTo: u.email }); }
+      catch (e) {
+        console.error('plan request email failed', e);
+        return json(502, { error: 'email_failed', message: 'We could not send your request. Try again later.' });
+      }
+      return json(200, { ok: true });
+    }
+
+    // ---- interest counters: which choice people pick in the Ask AI pop-up
+    if (key === 'POST /api/events') {
+      const b = await readBody(req);
+      if (typeof b.name !== 'string' || !EVENTS.has(b.name)) return json(400, { error: 'invalid_event' });
+      if (!(await allow(d, `events:${clientIp(req)}`, 3600 * 1000, 120))) return json(429, { error: 'too_many_requests' });
+      const u = await currentUser(d, req);
+      await d.query('INSERT INTO ui_events (name, user_id) VALUES ($1, $2)', [b.name, u?.id ?? null]);
+      return json(200, { ok: true });
+    }
+
+    // ---- AI access: own Claude API key and plan
+    if (key === 'GET /api/ai/status') {
+      const u = await requireUser(d, req);
+      const keyOk = !!ownKey(u);
+      return json(200, {
+        plan: u.plan,
+        ownKey: keyOk ? { hint: u.ai_key_hint } : null,
+        ownKeysAvailable: !!cfg.aiKeySecret,
+        premiumMonthlyLimit: cfg.premiumMonthlyLimit,
+        usedThisMonth: await usedThisMonth(d, u.id),
+        access: keyOk ? 'own_key' : PAID_PLANS.includes(u.plan) ? 'plan' : null,
+      });
+    }
+    if (key === 'PUT /api/ai/key') {
+      const u = await requireUser(d, req);
+      if (!cfg.aiKeySecret) return json(503, { error: 'own_keys_not_configured', message: 'Saving API keys is not available right now.' });
+      if (!(await allow(d, `aikey:${u.id}`, 3600 * 1000, 10))) return json(429, { error: 'too_many_requests', message: 'Too many attempts. Try again in an hour.' });
+      const b = await readBody(req);
+      const apiKey = typeof b.key === 'string' ? b.key.trim() : '';
+      if (!KEY_RE.test(apiKey)) return json(400, { error: 'invalid_key_format', message: 'This does not look like a Claude API key. It starts with sk-ant-.' });
+      const check = await deps.checkAiKey(apiKey);
+      if (check === 'invalid') return json(400, { error: 'key_rejected', message: 'Anthropic did not accept this key. Check that you copied all of it and that it is active.' });
+      if (check === 'unreachable') return json(502, { error: 'key_check_failed', message: 'We could not check the key with Anthropic. Try again in a minute.' });
+      const hint = apiKey.slice(-4);
+      await d.query('UPDATE users SET ai_key_sealed = $1, ai_key_hint = $2 WHERE id = $3', [sealSecret(cfg.aiKeySecret, apiKey), hint, u.id]);
+      return json(200, { ok: true, hint });
+    }
+    if (key === 'DELETE /api/ai/key') {
+      const u = await requireUser(d, req);
+      await d.query('UPDATE users SET ai_key_sealed = NULL, ai_key_hint = NULL WHERE id = $1', [u.id]);
+      return json(200, { ok: true });
+    }
+
     // ---- AI (signed-in, email-confirmed users only)
     if (key === 'POST /api/ai/chat') {
       const user = await currentUser(d, req);
       if (!user) return json(401, { error: 'auth_required', message: 'Sign in to use the AI features.' });
       if (!user.email_verified) return json(403, { error: 'email_not_verified', message: 'Confirm your email to use the AI features.' });
-      if (!deps.ai) return json(503, { error: 'ai_not_configured', message: 'The AI service is not configured.' });
+      // Who pays: the user's own Claude API key first, otherwise a paid plan on Pathy's key.
+      const userKey = ownKey(user);
+      const funded: 'own_key' | 'plan' | null = userKey ? 'own_key' : PAID_PLANS.includes(user.plan) ? 'plan' : null;
+      if (!funded) return json(402, { error: 'ai_plan_required', message: 'Ask AI needs your own Claude API key, or a Premium or Ultra plan.' });
+      const client = userKey ? deps.userAi(userKey) : deps.ai;
+      if (!client) return json(503, { error: 'ai_not_configured', message: "Pathy's AI is not available right now. Try again later, or add your own Claude API key in your account." });
       if (!(await allow(d, `ai:${user.id}`, 60 * 1000, 10))) return json(429, { error: 'slow_down', message: 'Too many messages in a short time.' });
 
       const b = await readBody(req);
@@ -356,17 +439,29 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
       const last = msgs[msgs.length - 1];
       last.content = [...images, { type: 'text' as const, text: `${notes.length ? `[Context]\n${notes.join('\n')}\n[/Context]\n\n` : ''}${last.content as string}` }];
 
-      // Daily quota (counted per user message sent to the model).
+      // Premium: a monthly allowance on Pathy's key (counted per user message sent to the model). Ultra: no cap.
       const day = new Date().toISOString().slice(0, 10);
-      const used = (await d.query<{ count: number }>('SELECT count FROM ai_usage WHERE user_id = $1 AND day = $2', [user.id, day]))[0]?.count ?? 0;
-      if (used >= cfg.aiDailyLimit) return json(429, { error: 'daily_limit', message: `Daily limit of ${cfg.aiDailyLimit} AI messages reached. Try again tomorrow.` });
+      const capped = funded === 'plan' && user.plan === 'premium';
+      const used = capped ? await usedThisMonth(d, user.id) : 0;
+      if (capped && used >= cfg.premiumMonthlyLimit) {
+        return json(429, { error: 'monthly_limit', message: `You have used the ${cfg.premiumMonthlyLimit} AI messages of your Premium plan this month. Add your own Claude API key, or ask for Ultra.` });
+      }
 
-      const gen = (async function* () { yield* deps.ai!.stream({ system: SYSTEM_PROMPT, messages: msgs }); })();
+      const gen = (async function* () { yield* client.stream({ system: SYSTEM_PROMPT, messages: msgs }); })();
       let first: IteratorResult<string>;
       try { first = await gen.next(); }
-      catch (e) { console.error('ai failed', e); return json(502, { error: 'ai_failed', message: 'The AI service failed. Try again.' }); }
+      catch (e) {
+        console.error('ai failed', funded, (e as Error).message);
+        if (funded === 'own_key') {
+          const st = (e as { status?: number }).status, msg = String((e as Error).message);
+          if (st === 401 || st === 403) return json(400, { error: 'own_key_rejected', message: 'Anthropic rejected your API key. Check it in your account.' });
+          if (/credit balance/i.test(msg)) return json(402, { error: 'own_key_no_credit', message: 'Your Anthropic account is out of credit. Add credit at console.anthropic.com.' });
+          if (st === 429) return json(429, { error: 'own_key_limited', message: 'Your Anthropic account hit its rate limit. Try again in a minute.' });
+        }
+        return json(502, { error: 'ai_failed', message: 'The AI service failed. Try again.' });
+      }
 
-      await d.query('INSERT INTO ai_usage (user_id, day, count) VALUES ($1, $2, 1) ON CONFLICT (user_id, day) DO UPDATE SET count = ai_usage.count + 1', [user.id, day]);
+      if (funded === 'plan') await d.query('INSERT INTO ai_usage (user_id, day, count) VALUES ($1, $2, 1) ON CONFLICT (user_id, day) DO UPDATE SET count = ai_usage.count + 1', [user.id, day]);
       async function* body() {
         if (!first.done) yield first.value;
         try { for (;;) { const n = await gen.next(); if (n.done) break; yield n.value; } }
@@ -376,7 +471,8 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
         status: 200,
         headers: {
           'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no',
-          'x-ai-remaining': String(Math.max(0, cfg.aiDailyLimit - used - 1)),
+          'x-ai-funded-by': funded,
+          ...(capped ? { 'x-ai-remaining': String(Math.max(0, cfg.premiumMonthlyLimit - used - 1)) } : {}),
         },
       });
     }

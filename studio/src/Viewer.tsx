@@ -6,7 +6,7 @@ import '@recogito/annotorious-openseadragon/dist/annotorious.min.css';
 import { SlideMetadata, fsHeadersSync, isFsPath, tileUrl } from './api';
 import { Annotation, loadAnnotations, saveAnnotations } from './storage';
 import AiPanel from './AiPanel';
-import type { AuthConfig, ChatContext, User } from './auth';
+import type { AiStatus, AuthConfig, ChatContext, User } from './auth';
 import { annotationNote, captureAnnotation, captureView } from './ai-context';
 import Loader from './Loader';
 
@@ -24,7 +24,7 @@ interface Props {
   reloadKey: number; // bump to re-read annotations from storage (after a share link loads)
   user: User | null;
   ai: AuthConfig | null;          // null when the backend is unavailable (demo mode)
-  onAskAi: () => void;            // Ask AI needs a subscription: the app explains how to get it
+  onAskAi: () => Promise<AiStatus | null>; // the app checks access: a status opens the panel, null means it showed how to get AI
   onSignedOut: () => void;
   onError?: (msg: string) => void; // shown to the user as a pop-up
 }
@@ -55,6 +55,7 @@ class PathyTileSource extends (OpenSeadragon as any).TileSource {
 export default function Viewer({ slide, onCount, reloadKey, user, ai, onAskAi, onSignedOut, onError }: Props) {
   const onErrorRef = useRef(onError); onErrorRef.current = onError;
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [selected, setSelected] = useState<any>(null);
   const zoomLabel = useRef('');
   const [tool, setTool] = useState<Tool>('move');
@@ -259,13 +260,15 @@ export default function Viewer({ slide, onCount, reloadKey, user, ai, onAskAi, o
         {zoomInfo}
       </div>
       {ai && (
-        <button className={`ai-launch primary ${aiOpen ? 'on' : ''}`} onClick={onAskAi} title="AI assistant for this slide" aria-label="Ask AI">
+        <button className={`ai-launch primary ${aiOpen ? 'on' : ''}`} title="AI assistant for this slide" aria-label="Ask AI" aria-expanded={aiOpen}
+                onClick={async () => { if (aiOpen) return setAiOpen(false); const s = await onAskAi(); if (s) { setAiStatus(s); setAiOpen(true); } }}>
           {icon(<><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 3v4M17 5h4M5 17v4M3 19h4" /></>)}
           <span className="ai-launch-label">Ask AI</span>
         </button>
       )}
-      {aiOpen && user && ai && (
-        <AiPanel slideName={slide.path.split('/').pop() ?? slide.path} hasSelection={!!selected} badge={ai.aiMock ? 'mock' : ai.aiProvider === 'openai-compatible' ? ai.aiModel : null} dailyLimit={ai.aiDailyLimit}
+      {aiOpen && user && ai && aiStatus && (
+        <AiPanel slideName={slide.path.split('/').pop() ?? slide.path} hasSelection={!!selected} status={aiStatus}
+                 badge={aiStatus.access === 'plan' && ai.aiMock ? 'mock' : aiStatus.access === 'plan' && ai.aiProvider === 'openai-compatible' ? ai.aiModel : null}
                  getContext={getAiContext} onClose={() => setAiOpen(false)} onSignedOut={() => { setAiOpen(false); onSignedOut(); }} />
       )}
     </div>

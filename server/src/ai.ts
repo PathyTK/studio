@@ -19,21 +19,36 @@ You receive a screenshot of what the user currently sees (and sometimes a close-
 - You are NOT a diagnostic device. Never give a definitive diagnosis or clinical advice; remind the user that findings must be confirmed by a qualified pathologist when the question touches diagnosis.
 - Be concise (a few short paragraphs or bullets). If the image is missing or unusable, say so and ask for a different view.`;
 
+/** Claude with the given API key: Pathy's own (Premium and Ultra plans) or one a user saved in their account. */
+export function makeAnthropicClient(apiKey: string, model: string): AiClient {
+  const client = new Anthropic({ apiKey, maxRetries: 1 });
+  return {
+    mock: false,
+    provider: 'anthropic',
+    model,
+    async *stream({ system, messages }) {
+      const s = client.messages.stream({ model, max_tokens: 1024, system, messages });
+      for await (const ev of s) {
+        if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') yield ev.delta.text;
+      }
+    },
+  };
+}
+
+export type KeyCheck = 'ok' | 'invalid' | 'unreachable';
+/** Asks Anthropic whether a key works (listing models costs nothing). */
+export async function checkAnthropicKey(apiKey: string): Promise<KeyCheck> {
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10_000),
+    });
+    if (r.ok) return 'ok';
+    return r.status === 401 || r.status === 403 ? 'invalid' : 'unreachable';
+  } catch { return 'unreachable'; }
+}
+
 export function makeAiClient(cfg: Config): AiClient | null {
-  if (cfg.anthropicApiKey) {
-    const client = new Anthropic({ apiKey: cfg.anthropicApiKey });
-    return {
-      mock: false,
-      provider: 'anthropic',
-      model: cfg.anthropicModel,
-      async *stream({ system, messages }) {
-        const s = client.messages.stream({ model: cfg.anthropicModel, max_tokens: 1024, system, messages });
-        for await (const ev of s) {
-          if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') yield ev.delta.text;
-        }
-      },
-    };
-  }
+  if (cfg.anthropicApiKey) return makeAnthropicClient(cfg.anthropicApiKey, cfg.anthropicModel);
   if (cfg.llmBaseUrl && cfg.llmModel) return makeOpenAiCompatClient(cfg.llmBaseUrl, cfg.llmModel, cfg.llmApiKey);
   if (!cfg.production) {
     return {

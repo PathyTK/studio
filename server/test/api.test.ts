@@ -12,7 +12,8 @@ import { makeOpenAiCompatClient, toOpenAiMessages } from '../src/ai.js';
 import type { AiClient } from '../src/ai.js';
 
 const PASSWORD = 'correct horse battery';
-const cfg = (extra: Record<string, string> = {}) => loadConfig({ APP_URL: 'http://localhost:3000', AI_DAILY_LIMIT: '3', ...extra });
+const cfg = (extra: Record<string, string> = {}) => loadConfig({ APP_URL: 'http://localhost:3000', AI_PREMIUM_MONTHLY_LIMIT: '3', AI_KEY_SECRET: 'test-secret-that-is-long-enough-for-aes', ...extra });
+const GOOD_KEY = 'sk-ant-api03-' + 'a'.repeat(40) + 'WXYZ';
 
 /** A real Postgres engine (PGlite, WASM) in memory: same SQL as production, no server needed. */
 function memoryDb(): Db {
@@ -26,12 +27,16 @@ function memoryDb(): Db {
 function setup(extra: Record<string, string> = {}, ai?: AiClient | null) {
   const mails: { to: string | string[]; subject: string; text: string; replyTo?: string }[] = [];
   const seen: any[] = [];
+  const keysUsed: string[] = [];   // which saved API keys reached the (fake) Anthropic client
   const fakeAi: AiClient = {
     mock: false, provider: 'anthropic', model: 'fake',
     async *stream(req) { seen.push(req); yield 'Looks like '; yield 'kidney.'; },
   };
+  const db = memoryDb();
   const handler = createHandler(cfg(extra), {
-    db: memoryDb(),
+    db,
+    userAi: k => ({ ...fakeAi, async *stream(req) { keysUsed.push(k); seen.push(req); yield 'With your key.'; } }),
+    checkAiKey: async k => (k.endsWith('WXYZ') ? 'ok' : k.endsWith('DOWN') ? 'unreachable' : 'invalid'),
     sendEmail: async (to, subject, _h, text, opts) => {
       if (subject.includes('FAIL-SEND')) throw new Error('mail provider down');
       mails.push({ to, subject, text, replyTo: opts?.replyTo });
@@ -53,10 +58,11 @@ function setup(extra: Record<string, string> = {}, ai?: AiClient | null) {
       const res = await handler(new Request('http://localhost:3000' + o.url, init));
       const body = await res.text();
       return { statusCode: res.status, body, json: () => JSON.parse(body),
-        headers: { 'set-cookie': res.headers.getSetCookie(), location: res.headers.get('location') ?? undefined, 'x-ai-remaining': res.headers.get('x-ai-remaining') } as Record<string, any> };
+        headers: { 'set-cookie': res.headers.getSetCookie(), location: res.headers.get('location') ?? undefined, 'x-ai-remaining': res.headers.get('x-ai-remaining'), 'x-ai-funded-by': res.headers.get('x-ai-funded-by') } as Record<string, any> };
     },
   };
-  return { app, mails, seen };
+  const setPlan = (email: string, plan: string) => db.query('UPDATE users SET plan = $1 WHERE email = $2', [plan, email]);
+  return { app, mails, seen, keysUsed, db, setPlan };
 }
 type App = ReturnType<typeof setup>['app'];
 
@@ -157,6 +163,7 @@ test('AI is guarded: anonymous 401, unverified 401 (no session), verified stream
   const body = { messages: [{ role: 'user', content: 'Which organ is this?' }] };
   assert.equal((await post(t.app, '/api/ai/chat', body)).statusCode, 401);
   const { cookie } = await signupAndVerify(t);
+  await t.setPlan('ann@example.com', 'ultra');
   const res = await post(t.app, '/api/ai/chat', body, cookie);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body, 'Looks like kidney.');
@@ -165,6 +172,7 @@ test('AI is guarded: anonymous 401, unverified 401 (no session), verified stream
 test('AI request carries slide context and validates images', async () => {
   const t = setup();
   const { cookie } = await signupAndVerify(t);
+  await t.setPlan('ann@example.com', 'ultra');
   const px = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
   const res = await post(t.app, '/api/ai/chat', {
     messages: [{ role: 'user', content: 'Opinion on this?' }],
@@ -179,37 +187,50 @@ test('AI request carries slide context and validates images', async () => {
   // a non-image data URL is dropped, not forwarded
   const t2 = setup();
   const c2 = (await signupAndVerify(t2)).cookie;
+  await t2.setPlan('ann@example.com', 'ultra');
   await post(t2.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }], context: { viewImage: 'data:text/html;base64,PHNjcmlwdD4=' } }, c2);
   assert.equal(t2.seen[0].messages.at(-1).content.filter((b: any) => b.type === 'image').length, 0);
 });
 
-test('AI rejects malformed messages and enforces the daily limit', async () => {
+test('AI rejects malformed messages; Premium has a monthly allowance, Ultra none', async () => {
   const t = setup();
   const { cookie } = await signupAndVerify(t);
+  await t.setPlan('ann@example.com', 'premium');
   assert.equal((await post(t.app, '/api/ai/chat', { messages: [] }, cookie)).statusCode, 400);
   assert.equal((await post(t.app, '/api/ai/chat', { messages: [{ role: 'system', content: 'x' }] }, cookie)).statusCode, 400);
   assert.equal((await post(t.app, '/api/ai/chat', { messages: [{ role: 'assistant', content: 'x' }] }, cookie)).statusCode, 400);
   const ok = { messages: [{ role: 'user', content: 'hi' }] };
-  for (let i = 0; i < 3; i++) assert.equal((await post(t.app, '/api/ai/chat', ok, cookie)).statusCode, 200);
+  for (let i = 0; i < 3; i++) {
+    const r = await post(t.app, '/api/ai/chat', ok, cookie);
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.headers['x-ai-remaining'], String(2 - i));
+  }
   const over = await post(t.app, '/api/ai/chat', ok, cookie);
   assert.equal(over.statusCode, 429);
-  assert.equal(over.json().error, 'daily_limit');
+  assert.equal(over.json().error, 'monthly_limit');
+  await t.setPlan('ann@example.com', 'ultra');
+  const ultra = await post(t.app, '/api/ai/chat', ok, cookie);
+  assert.equal(ultra.statusCode, 200);
+  assert.equal(ultra.headers['x-ai-remaining'], null);
 });
 
 test('AI without a configured provider answers 503; failures before streaming answer 502', async () => {
   const none = setup({}, null);
   const c1 = (await signupAndVerify(none)).cookie;
+  await none.setPlan('ann@example.com', 'premium');
   assert.equal((await post(none.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }] }, c1)).statusCode, 503);
   const broken: AiClient = { mock: false, provider: 'anthropic', model: 'fake', stream() { return (async function* () { throw new Error('upstream down'); })(); } };
   const t = setup({}, broken);
   const c2 = (await signupAndVerify(t)).cookie;
+  await t.setPlan('ann@example.com', 'premium');
   const res = await post(t.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }] }, c2);
   assert.equal(res.statusCode, 502);
   // a failed call must not use up the user's quota
-  const ok = setup({ AI_DAILY_LIMIT: '1' }, broken);
+  const ok = setup({ AI_PREMIUM_MONTHLY_LIMIT: '1' }, broken);
   const c3 = (await signupAndVerify(ok)).cookie;
+  await ok.setPlan('ann@example.com', 'premium');
   await post(ok.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }] }, c3);
-  assert.notEqual((await post(ok.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }] }, c3)).json().error, 'daily_limit');
+  assert.notEqual((await post(ok.app, '/api/ai/chat', { messages: [{ role: 'user', content: 'hi' }] }, c3)).json().error, 'monthly_limit');
 });
 
 test('config endpoint reports what is available without leaking secrets', async () => {
@@ -434,4 +455,101 @@ test('only a connect timeout counts as safe to retry (the statement was never se
   assert.ok(!isConnectTimeout(new Error('Connection terminated unexpectedly'))); // may have run the statement
   assert.ok(!isConnectTimeout(new Error('duplicate key value violates unique constraint')));
   assert.ok(!isConnectTimeout(undefined));
+});
+
+const chat = { messages: [{ role: 'user', content: 'Which organ?' }] };
+const putKey = (app: App, key: string, cookie: string) => app.inject({ method: 'PUT', url: '/api/ai/key', payload: { key }, headers: { cookie } });
+
+test('Free plan without an API key: Ask AI says what is needed (402)', async () => {
+  const t = setup();
+  const { cookie } = await signupAndVerify(t);
+  const res = await post(t.app, '/api/ai/chat', chat, cookie);
+  assert.equal(res.statusCode, 402);
+  assert.equal(res.json().error, 'ai_plan_required');
+  const st = (await t.app.inject({ method: 'GET', url: '/api/ai/status', headers: { cookie } })).json();
+  assert.deepEqual([st.plan, st.ownKey, st.access, st.premiumMonthlyLimit], ['free', null, null, 3]);
+});
+
+test('own API key: checked with Anthropic, stored sealed, used for chat, never shown back, not counted', async () => {
+  const t = setup();
+  const { cookie } = await signupAndVerify(t);
+  assert.equal((await putKey(t.app, 'not-a-key', cookie)).json().error, 'invalid_key_format');
+  assert.equal((await putKey(t.app, 'sk-ant-api03-' + 'b'.repeat(40), cookie)).json().error, 'key_rejected');
+  assert.equal((await putKey(t.app, 'sk-ant-api03-' + 'c'.repeat(40) + 'DOWN', cookie)).statusCode, 502);
+  const saved = await putKey(t.app, GOOD_KEY, cookie);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().hint, 'WXYZ');
+  const row = (await t.db.query<{ ai_key_sealed: string }>('SELECT ai_key_sealed FROM users WHERE email = $1', ['ann@example.com']))[0];
+  assert.ok(row.ai_key_sealed.startsWith('v1.') && !row.ai_key_sealed.includes(GOOD_KEY));
+  const st = await t.app.inject({ method: 'GET', url: '/api/ai/status', headers: { cookie } });
+  assert.equal(st.json().access, 'own_key');
+  assert.deepEqual(st.json().ownKey, { hint: 'WXYZ' });
+  assert.ok(!st.body.includes(GOOD_KEY));
+  for (let i = 0; i < 4; i++) {   // more than the Premium allowance (3): own-key messages are not capped
+    const r = await post(t.app, '/api/ai/chat', chat, cookie);
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body, 'With your key.');
+    assert.equal(r.headers['x-ai-funded-by'], 'own_key');
+  }
+  assert.deepEqual(t.keysUsed, [GOOD_KEY, GOOD_KEY, GOOD_KEY, GOOD_KEY]);
+  assert.equal((await t.app.inject({ method: 'GET', url: '/api/ai/status', headers: { cookie } })).json().usedThisMonth, 0);
+  assert.equal((await t.app.inject({ method: 'DELETE', url: '/api/ai/key', headers: { cookie } })).statusCode, 200);
+  assert.equal((await post(t.app, '/api/ai/chat', chat, cookie)).statusCode, 402);
+});
+
+test('own API key: a key sealed with another server secret is ignored, and keys need AI_KEY_SECRET', async () => {
+  const t = setup();
+  const { cookie } = await signupAndVerify(t);
+  await putKey(t.app, GOOD_KEY, cookie);
+  await t.db.query("UPDATE users SET ai_key_sealed = 'v1.AAAA.BBBB.CCCC'");
+  assert.equal((await post(t.app, '/api/ai/chat', chat, cookie)).statusCode, 402);
+  const off = setup({ AI_KEY_SECRET: '' });
+  const c2 = (await signupAndVerify(off)).cookie;
+  assert.equal((await putKey(off.app, GOOD_KEY, c2)).statusCode, 503);
+  assert.equal((await off.app.inject({ method: 'GET', url: '/api/auth/config' })).json().aiOwnKeys, false);
+});
+
+test('own API key errors from Anthropic are explained', async () => {
+  const fail = (status: number, message: string): AiClient => ({ mock: false, provider: 'anthropic', model: 'x',
+    stream() { return (async function* () { throw Object.assign(new Error(message), { status }); })(); } });
+  for (const [status, message, code] of [[401, 'invalid x-api-key', 'own_key_rejected'], [400, 'Your credit balance is too low', 'own_key_no_credit'], [429, 'rate_limit', 'own_key_limited']] as const) {
+    const t = setup();
+    const { cookie } = await signupAndVerify(t);
+    await putKey(t.app, GOOD_KEY, cookie);
+    const h = createHandler(cfg(), { db: t.db, sendEmail: async () => {}, verifyGoogle: null, ai: null, userAi: () => fail(status, message), checkAiKey: async () => 'ok' });
+    const r = await h(new Request('http://localhost:3000/api/ai/chat', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(chat) }));
+    assert.equal((await r.json()).error, code);
+  }
+});
+
+test('plan request: emails the team "Upgrade Plan for user" with the user and plan, reply-to the user', async () => {
+  const t = setup({ CONTACT_EMAILS: 'team1@example.com,team2@example.com' });
+  assert.equal((await post(t.app, '/api/plans/request', { plan: 'premium' })).statusCode, 401);
+  const { cookie } = await signupAndVerify(t);
+  assert.equal((await post(t.app, '/api/plans/request', { plan: 'gold' }, cookie)).json().error, 'invalid_plan');
+  const res = await post(t.app, '/api/plans/request', { plan: 'premium' }, cookie);
+  assert.equal(res.statusCode, 200);
+  const m = t.mails.at(-1)!;
+  assert.deepEqual(m.to, ['team1@example.com', 'team2@example.com']);
+  assert.equal(m.subject, 'Upgrade Plan for user');
+  assert.equal(m.replyTo, 'ann@example.com');
+  assert.match(m.text, /Ann <ann@example\.com>/);
+  assert.match(m.text, /Current plan: Free/);
+  assert.match(m.text, /Requested plan: Premium \(3 AI messages a month\)/);
+  assert.match(m.text, /less than 24 hours/);
+  await t.setPlan('ann@example.com', 'ultra');
+  assert.equal((await post(t.app, '/api/plans/request', { plan: 'ultra' }, cookie)).json().error, 'already_on_plan');
+  const off = setup();
+  const c2 = (await signupAndVerify(off)).cookie;
+  assert.equal((await post(off.app, '/api/plans/request', { plan: 'ultra' }, c2)).statusCode, 503);
+});
+
+test('events: only the known Ask AI choices are counted, guests included', async () => {
+  const t = setup();
+  assert.equal((await post(t.app, '/api/events', { name: 'askai_open' })).statusCode, 200);
+  assert.equal((await post(t.app, '/api/events', { name: 'drop table' })).statusCode, 400);
+  const { cookie } = await signupAndVerify(t);
+  await post(t.app, '/api/events', { name: 'askai_plans' }, cookie);
+  const rows = await t.db.query<{ name: string; user_id: number | null }>('SELECT name, user_id FROM ui_events ORDER BY id');
+  assert.deepEqual(rows.map(r => [r.name, r.user_id === null]), [['askai_open', true], ['askai_plans', false]]);
 });

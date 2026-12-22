@@ -23,7 +23,9 @@ Browsing, drawing, uploading and sharing stay anonymous. **Chat with the AI is o
 - **Sign up** with email + password (min. 10 characters) or **Continue with Google**. Email sign-ups get a confirmation link via [Resend](https://resend.com); the link signs you in. No login is possible before confirming.
 - **Ask AI** (top right of the viewer) opens a chat. Each message carries a fresh screenshot of the current view and, if you selected an annotation, a close-up of it with your note and its size. Quick actions: *Identify the organ*, *Describe this view*, *Opinion on my annotation*. Answers stream from Claude. A one-time notice explains that views are sent to the AI provider, that slides must not contain patient-identifiable data, and that this is not a diagnosis.
 - **Saved annotations:** anonymous users keep annotations only in the browser tab (the sidebar and a first-annotation message say so). Signed-in users also get them saved to their account (`slide_annotations` table, one document per user and slide, `GET/PUT /api/annotations`), restored on any device after sign-in. Shapes drawn before signing up are uploaded to the new account; if both sides have a slide, the newest copy wins. Signing out clears the tab's copy. Limits: 2 MB / 5,000 shapes per slide, 300 slides per user. Annotations for uploaded slides are kept even after the upload itself expires (24 h).
-- **Limits:** `AI_DAILY_LIMIT` messages per user per day, plus a per-minute burst limit; signup/login/email endpoints and the contact form are rate limited.
+- **Who pays for AI:** a user's own Claude API key (saved in the account page, checked with Anthropic, stored encrypted with `AI_KEY_SECRET`, never shown again) is used first, on any plan. Without one, the **Premium** plan (`AI_PREMIUM_MONTHLY_LIMIT` messages a month, default 300) and **Ultra** (unlimited) run on Pathy's `ANTHROPIC_API_KEY`. **Free** has no AI credits.
+- **Plans** (`/plans`): choosing Premium or Ultra emails the team (`CONTACT_EMAILS`) an "Upgrade Plan for user" request; the team activates it with `npm run admin -- plan <email> <free|premium|ultra>` (in `server/`, with `DATABASE_URL` set). `npm run admin -- events` shows which choice people pick in the Ask AI pop-up.
+- **Limits:** a per-minute burst limit on AI messages; signup/login/email endpoints, plan requests and the contact form are rate limited.
 - **Security notes:** passwords are hashed with scrypt; session and email tokens are random and only their hashes are stored; the session cookie is `httpOnly` + `SameSite=Lax` (+ `Secure` on https); state-changing calls must come from `APP_URL`; signup and login answers do not reveal whether an address is registered.
 
 ### Configure (`.env`)
@@ -37,7 +39,8 @@ cp .env.example .env       # .env is git-ignored. Never commit real keys.
 | `GOOGLE_CLIENT_ID` | Google Cloud Console → Credentials → OAuth client ID (Web). Add `APP_URL` under *Authorized JavaScript origins*. ID-token flow: no client secret needed. |
 | `CONTACT_EMAILS` | Who receives the contact form messages (`/contact`), comma separated. Sent with Resend; empty turns the form off. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | [console.anthropic.com](https://console.anthropic.com). |
-| `AI_DAILY_LIMIT` | Messages per user per UTC day (default 30). |
+| `AI_PREMIUM_MONTHLY_LIMIT` | AI messages a Premium user gets each calendar month (default 300). |
+| `AI_KEY_SECRET` | Encrypts the Claude API keys users save (`openssl rand -base64 48`). Without it, users cannot save keys. |
 | `NODE_ENV` | `development` (default locally): unset keys fall back to helpers: confirmation emails are **printed in the `api` log** and the AI answers with a clearly labelled **mock**. `production`: unset keys disable the feature. |
 
 ### Testing the AI with a local model (no API key)
@@ -52,7 +55,7 @@ docker-compose up -d --build api studio
 ```
 A 3B model on CPU is slow (about a minute per answer) and far weaker than Claude: it is for testing the plumbing (screenshots, annotation close-ups, streaming, limits), not the quality of the pathology answers. The chat panel shows the model name so it is clear this is not the production model.
 
-Tests: `docker build --progress=plain --target test server` (31 tests, real Postgres engine in memory). Demo mode has no backend, so no sign-in or AI there.
+Tests: `docker build --progress=plain --target test server` (37 tests, real Postgres engine in memory). Demo mode has no backend, so no sign-in or AI there.
 
 ## Private slides (fs-slides) and tokens
 `fs-slides` (branch `pathy-3.0` of its repo) no longer uses Auth0. Signed-in studio users get a **15-minute HS256 token** from `POST /api/auth/slides-token` (claims `iss: pathy-studio`, `aud: fs-slides`, `sub`, `email`) and send it as `Authorization: Bearer ...`; fs-slides verifies it with the shared `SLIDES_TOKEN_SECRET` (same value on both sides, `openssl rand -base64 48`, never committed). The verified email is the user's folder `slides/<email>/`, so addresses that could escape a folder are refused at sign-up, at token issue and again in fs-slides. `/api/admin/fs` (lists every user) is limited to `ADMIN_EMAILS` (nobody by default). The studio UI does not list private slides yet.
@@ -73,7 +76,8 @@ Vercel hosts the React app, the API (`api/`, serverless) and, via its Storage ta
 | `RESEND_API_KEY`, `EMAIL_FROM` | Confirmation emails. Verify your domain in Resend to email real users. |
 | `GOOGLE_CLIENT_ID` | Add the production URL under *Authorized JavaScript origins* of that OAuth client. Sign-in only works on the origins listed there. |
 | `CONTACT_EMAILS` | Contact form recipients, comma separated. Needs `RESEND_API_KEY` and a verified domain in `EMAIL_FROM`. |
-| `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, `AI_DAILY_LIMIT`) | AI chat. |
+| `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, `AI_PREMIUM_MONTHLY_LIMIT`) | AI for the Premium and Ultra plans. |
+| `AI_KEY_SECRET` | Lets users save their own Claude API key. |
 
 4. **rslides must be reachable from browsers**: Cloud Run service with `--allow-unauthenticated`. CORS is already open (`GET/POST/PUT`, incl. `Content-Type`; redeploy rslides from the `pathy-3.0` branch for the `Content-Type` fix). Cloud Run caps HTTP/1 request bodies at 32 MB, so very large uploads need HTTP/2 or direct-to-bucket uploads.
 5. **Redeploy** after changing env vars. Preview deployments use their own URL: confirmation links point at `APP_URL`, so test sign-up on production.

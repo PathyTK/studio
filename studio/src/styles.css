@@ -377,3 +377,35 @@ aside.sidebar[hidden] { display: none; }
   .osd .navigator { display: none !important; }
   .app.on-studio > footer { display: none; }
 }
+
+/* Plans page */
+.footer-links { display: flex; gap: 16px; }
+.settings-page .err { color: var(--error-text); font-size: 13px; margin: 8px 0 0; }
+.settings-page .ok { color: #1a9d57; font-size: 13px; margin: 8px 0 0; }
+:root.theme-dark .settings-page .ok { color: #5fd08f; }
+.settings-wrap.plans-wrap { max-width: 1040px; }
+.plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; }
+.plan-card { display: flex; flex-direction: column; padding: 22px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); }
+.plan-card.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.plan-card.ultra { background: linear-gradient(180deg, var(--sidebar-active-bg), var(--surface) 55%); }
+.plan-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-card h2 { margin: 0; font-size: 22px; }
+.plan-card > p { margin: 6px 0 14px; }
+.plan-card ul { list-style: none; margin: 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.plan-card li { position: relative; padding-left: 24px; line-height: 1.4; }
+.plan-card li::before { content: ''; position: absolute; left: 2px; top: 4px; width: 12px; height: 6px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.plan-card li.no { color: var(--text-muted); }
+.plan-card li.no::before { width: 12px; height: 0; top: 9px; border-left: 0; border-bottom: 2px solid var(--text-muted); transform: none; }
+.plan-action { min-height: 44px; }
+.plan-action:empty { display: none; }
+.plan-card:has(.plan-action:empty) ul { margin-bottom: 0; }
+.plan-action button { width: 100%; min-height: 44px; }
+.plan-sent { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--sidebar-active-bg); color: var(--text-strong); font-size: 13px; line-height: 1.45; }
+.plans-note { margin-top: 18px; font-size: 13px; }
+.plan-usage { margin: 8px 0 0; font-size: 13px; }
+.key-hint { padding: 3px 8px; border-radius: 6px; background: var(--toggle-track-bg); font-size: 13px; }
+.key-actions { display: flex; gap: 8px; }
+.key-form { margin-top: 4px; }
+.key-help { margin: 12px 0 0; font-size: 12px; line-height: 1.5; }
+.key-help a { color: var(--accent); }
+@media (max-width: 860px) { .plans { grid-template-columns: 1fr; } }
