@@ -253,18 +253,7 @@ aside.sidebar[hidden] { display: none; }
 .account-page { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: start center; padding: 40px 16px; background: var(--wsi-viewer-bg); }
 .account-card { width: min(520px, 100%); padding: 24px 28px; border-radius: 16px; background: var(--surface); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--modal-shadow); }
 .account-card .back { margin-bottom: 16px; text-decoration: none; }
-.account-head { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
-.account-head h2 { margin: 0; overflow-wrap: anywhere; }
-.account-head p { margin: 2px 0 0; }
 .avatar.big { width: 56px; height: 56px; font-size: 24px; flex: none; }
-.account-info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0 0 20px; font-size: 14px; }
-.account-info dt { color: var(--text-muted); }
-.account-info dd { margin: 0; overflow-wrap: anywhere; }
-.account-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
-.account-stats div { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 6px; border-radius: 12px; background: var(--sidebar-active-bg); text-align: center; }
-.account-stats strong { font-size: 26px; font-variant-numeric: tabular-nums; }
-.account-stats span { font-size: 12px; color: var(--text-muted); }
-.account-card .wide { width: 100%; padding: 10px; }
 
 /* Pathy mark and loaders. The slide servers sleep when nobody uses them and take a few seconds to wake up. */
 .pathy-mark { isolation: isolate; overflow: visible; flex: none; }
@@ -283,8 +272,8 @@ aside.sidebar[hidden] { display: none; }
 /* Opening another slide: dim the one on screen */
 .overlay.busy { z-index: 20; background: color-mix(in srgb, var(--wsi-viewer-bg) 94%, transparent); backdrop-filter: blur(3px); }
 
-/* Contact and sign-in pages (same card as the account page) */
-.contact-card h2, .auth-card h2 { margin: 0 0 4px; }
+/* Sign-in page (a card) */
+.auth-card h2 { margin: 0 0 4px; }
 .auth-card h2 + p { margin: 0; }
 .page-form { display: flex; flex-direction: column; gap: 12px; }
 .page-form > p { margin: 0; }
@@ -295,3 +284,41 @@ aside.sidebar[hidden] { display: none; }
 .page-form .char-count { align-self: flex-end; font-size: 11px; font-variant-numeric: tabular-nums; }
 .contact-sent p { margin: 8px 0; }
 .auth-card { width: min(440px, 100%); }
+
+/* Account and contact pages: a plain settings-style column, no card */
+.settings-page { flex: 1; min-height: 0; overflow: auto; padding: 48px 24px; background: var(--page); }
+.settings-wrap { max-width: 720px; margin: 0 auto; color: var(--text-strong); }
+.settings-wrap .back { font-size: 14px; font-weight: 700; text-decoration: none; }
+.settings-wrap h1 { margin: 18px 0 6px; font-size: 34px; font-weight: 900; line-height: 1.15; overflow-wrap: anywhere; }
+.settings-head { display: flex; align-items: center; gap: 16px; margin-top: 18px; }
+.settings-head h1 { margin: 0; }
+.settings-head p { margin: 2px 0 0; }
+.settings-lead { margin: 20px 0 32px; font-size: 16px; line-height: 1.5; }
+.settings-section { display: grid; grid-template-columns: 200px 1fr; gap: 24px; padding: 22px 0; border-top: 1px solid var(--border-strong); }
+.settings-section h3 { margin: 0; font-size: 14px; }
+.settings-section p { margin: 4px 0 0; font-size: 13px; }
+.settings-lines { margin: 0; }
+.settings-lines div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; }
+.settings-lines dt { color: var(--text-muted); }
+.settings-lines dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; text-align: right; }
+.settings-numbers { display: flex; flex-wrap: wrap; gap: 36px; }
+.settings-numbers div { display: flex; flex-direction: column; }
+.settings-numbers strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.settings-numbers span { color: var(--text-muted); }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.settings-row button, .settings-actions button { min-height: 40px; padding: 0 18px; border-radius: 10px; font-weight: 700; }
+.settings-row button.danger { color: var(--error-text); }
+.plan-tag { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: color-mix(in srgb, #23b1d3 16%, transparent); color: #1584a1; }
+.theme-dark .plan-tag { color: #6fd3ec; }
+.settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; }
+.settings-actions button.big { min-height: 46px; padding: 0 28px; }
+.line-form { display: flex; flex-direction: column; gap: 26px; }
+.line-form > p { margin: 0; }
+.line-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 700; }
+.line-form label small { font-weight: 400; color: var(--text-muted); margin-left: 6px; }
+.line-form input, .line-form textarea { padding: 10px 2px; border: 0; border-bottom: 2px solid var(--border-strong); border-radius: 0; background: transparent; color: var(--text-strong); font: inherit; font-size: 17px; font-weight: 400; }
+.line-form textarea { resize: vertical; min-height: 130px; line-height: 1.45; }
+.line-form input:focus, .line-form textarea:focus { outline: none; border-bottom-color: var(--accent); }
+.line-form .char-count { align-self: flex-end; font-size: 11px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.line-form .err { color: var(--error-text); margin: 0; }
+@media (max-width: 640px) { .settings-page { padding: 28px 16px; } .settings-section { grid-template-columns: 1fr; gap: 12px; } .settings-wrap h1 { font-size: 28px; } }

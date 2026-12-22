@@ -25,39 +25,41 @@ export default function ContactPage({ user, demo, initialSubject = '', onBack }:
   };
 
   return (
-    <div className="account-page">
-      <div className="account-card contact-card">
+    <div className="settings-page">
+      <div className="settings-wrap">
         <button className="link back" onClick={onBack}>← Back to slides</button>
-        <h2>Contact us</h2>
+        <h1>Get in touch</h1>
         {sent ? (
           <div className="contact-sent" role="status">
-            <p><strong>Thank you. Your message was sent.</strong></p>
+            <p className="settings-lead"><strong>Thank you. Your message was sent.</strong></p>
             <p className="muted">{user ? `We will reply to ${user.email}.` : email.trim() ? `We will reply to ${email.trim()}.` : 'You did not leave an email address, so we cannot reply.'}</p>
-            <div className="row">
+            <div className="settings-actions">
               <button className="primary" onClick={onBack}>Back to slides</button>
               <button onClick={() => setSent(false)}>Send another message</button>
             </div>
           </div>
-        ) : (
-          <form className="page-form" onSubmit={submit}>
-            <p className="muted">Questions, feedback or ideas? Send a message to the Pathy team.</p>
+        ) : (<>
+          <p className="settings-lead muted">Questions, feedback, or interested in Ask AI? Write to the Pathy team.</p>
+          <form className="line-form" onSubmit={submit}>
             {user
               ? <p className="muted">We will reply to <strong>{user.email}</strong>.</p>
-              : <label><span>Your email <small>(optional, so we can reply)</small></span>
+              : <label><span>Your email <small>Optional, so we can reply</small></span>
                   <input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" maxLength={320} />
                 </label>}
-            <label>Subject
+            <label><span>Subject</span>
               <input required value={subject} onChange={e => setSubject(e.target.value)} maxLength={MAX_SUBJECT} />
             </label>
-            <label>Message
-              <textarea required value={message} onChange={e => setMessage(e.target.value)} maxLength={MAX_MESSAGE} rows={8} />
+            <label><span>Message</span>
+              <textarea required value={message} onChange={e => setMessage(e.target.value)} maxLength={MAX_MESSAGE} rows={5} placeholder="Write your message…" />
               <small className="char-count">{message.length.toLocaleString('en-US')} / {MAX_MESSAGE.toLocaleString('en-US')}</small>
             </label>
             {error && <p className="err" role="alert">{error}</p>}
             {demo && <p className="muted">The contact form does not work in demo mode.</p>}
-            <button className="primary wide" disabled={busy || demo}>{busy ? 'Sending…' : 'Send message'}</button>
+            <div className="settings-actions">
+              <button className="primary big" disabled={busy || demo}>{busy ? 'Sending…' : 'Send message'}</button>
+            </div>
           </form>
-        )}
+        </>)}
       </div>
     </div>
   );

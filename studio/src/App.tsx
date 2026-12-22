@@ -204,7 +204,7 @@ export default function App() {
         </div>
       </header>
       {page === 'account' && (user
-        ? <AccountPage user={user} slides={slides} onBack={() => go('studio')}
+        ? <AccountPage user={user} slides={slides} onBack={() => go('studio')} onContact={() => openContact('Ask AI subscription')}
                        onSignOut={async () => { await logout().catch(() => {}); signOutCleanup(); setUser(null); go('studio'); setReloadKey(k => k + 1); flash('Signed out'); }} />
         : !authChecked
           ? <div className="account-page"><Loader label="Loading your account…" slowLabel="The server is waking up. This can take a few seconds." /></div>
