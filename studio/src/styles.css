@@ -203,6 +203,8 @@ aside li button small { flex: none; color: var(--text-muted); font-weight: 400; 
 .sidebar-current { flex: none; max-height: 45%; overflow: auto; padding: 4px 12px 12px; border-bottom: 1px solid var(--filter-sidebar-border); background: var(--sidebar-bg); }
 .sidebar-current h3 { margin-top: 8px; }
 .current-name { margin: 0 0 2px; font-weight: 700; color: var(--sidebar-active); overflow-wrap: anywhere; line-height: 1.3; }
+.slide-source { margin-top: 4px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.slide-source a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Upload collapses to a single icon button while a slide is open */
 .sidebar-upload.compact { padding: 8px 12px; }
@@ -322,3 +324,56 @@ aside.sidebar[hidden] { display: none; }
 .line-form .char-count { align-self: flex-end; font-size: 11px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .line-form .err { color: var(--error-text); margin: 0; }
 @media (max-width: 640px) { .settings-page { padding: 28px 16px; } .settings-section { grid-template-columns: 1fr; gap: 12px; } .settings-wrap h1 { font-size: 28px; } }
+
+/* Slide list on small screens. Tablet: a drawer over the viewer. Phone: a bottom sheet whose header stays visible. */
+.sidebar-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.sidebar-content[hidden] { display: none; }
+.sheet-head, .sheet-footer { display: none; }
+.sidebar-backdrop { position: absolute; inset: 0; z-index: 25; background: rgba(15, 23, 42, .35); }
+@supports (height: 100dvh) { .app { height: 100dvh; } } /* phones: the visible height, without the browser bars */
+@media (max-width: 1023px) {
+  .body { position: relative; overflow: hidden; }
+  aside.sidebar { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30; width: min(320px, 85%); }
+  .sidebar-handle { z-index: 31; }
+  .sidebar-handle.open { left: min(320px, 85%); }
+  aside li button, aside .folder-toggle { min-height: 44px; } /* finger-sized rows */
+}
+@media (max-width: 760px) {
+  .sidebar-handle { display: none; }
+  main { margin-bottom: 56px; } /* the sheet header sits below the viewer, never on top of it */
+  aside.sidebar { top: auto; right: 0; width: auto; max-height: calc(100% - 48px); border-right: 0; border-top: 1px solid var(--filter-sidebar-border);
+    border-radius: 16px 16px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, .12); }
+  aside.sidebar.open { height: 82%; }
+  .sheet-head { display: flex; flex: none; align-items: center; gap: 10px; position: relative; width: 100%; height: 56px; padding: 10px 16px 6px; border: 0; border-radius: 16px 16px 0 0;
+    background: transparent; color: var(--text-strong); text-align: left; touch-action: none; }
+  .sheet-head:hover { background: transparent; }
+  .sheet-grip { position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 4px; background: var(--border-strong); }
+  .sheet-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .sheet-title strong { flex: none; font-size: 15px; }
+  .sheet-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+  .sheet-head .chev { flex: none; color: var(--text-muted); transition: transform .2s; }
+  .sheet-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .sidebar-current { max-height: 35%; border-top: 1px solid var(--filter-sidebar-border); }
+  .sidebar-scroll { padding-top: 0; }
+  .sheet-footer { display: block; flex: none; margin: 0; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--filter-sidebar-border); }
+  .sheet-footer a { color: var(--accent); }
+  .app.on-studio > footer { display: none; } /* the sheet carries the footer links: the slide gets the height */
+
+  /* Viewer controls: tools on the left, Ask AI as an icon on the right, no overview map */
+  .draw-toolbar { left: 12px; transform: none; }
+  .draw-toolbar button { padding: 8px 10px; }
+  .draw-hint { left: 12px; right: 68px; transform: none; text-align: center; }
+  .ai-launch.primary { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .ai-launch svg { width: 20px; height: 20px; flex: none; }
+  .ai-launch .ai-launch-label { display: none; }
+  .ai-launch svg { margin: 0; }
+  .view-controls button { width: 40px; height: 40px; }
+  .osd .navigator { display: none !important; }
+  .toast { bottom: 72px; max-width: calc(100% - 32px); }
+}
+/* Phones held sideways: little height, so drop the rotate pair, the overview map and the footer */
+@media (max-height: 500px) and (max-width: 1023px) {
+  .view-controls button.rotate { display: none; }
+  .osd .navigator { display: none !important; }
+  .app.on-studio > footer { display: none; }
+}

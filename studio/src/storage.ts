@@ -1,5 +1,6 @@
 // Annotations live in sessionStorage: closing the tab ends the session. Signed-in users also get them
 // saved to their account (see sync.ts); a share link (share.ts) can carry them to someone else.
+import { currentPath } from './public-slides';
 const PREFIX = 'pathy:annotations:';
 const META = 'pathy:annotations-meta:'; // when each slide's annotations last changed (ms): decides which copy wins on sync
 const safe = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
@@ -43,4 +44,4 @@ export const collectSession = (): SessionData => {
 
 /** Loads shared annotations into this session (replaces the same slides' annotations). */
 export const mergeSession = (data: SessionData) =>
-  Object.entries(data).forEach(([slide, a]) => Array.isArray(a) && saveAnnotations(slide, a));
+  Object.entries(data).forEach(([slide, a]) => Array.isArray(a) && saveAnnotations(currentPath(slide), a));

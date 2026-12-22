@@ -14,6 +14,7 @@ import ErrorDialog from './ErrorDialog';
 import ContactPage from './ContactPage';
 import AskAiDialog from './AskAiDialog';
 import Loader from './Loader';
+import { currentPath, slideSource } from './public-slides';
 import { AuthConfig, User, fetchConfig, fetchMe, logout } from './auth';
 
 type Page = 'studio' | 'account' | 'contact';
@@ -25,6 +26,17 @@ const pageFromUrl = (): Page => {
 };
 
 /** Readable slide label: drops the file extension and tidies separators; the full name stays in the tooltip. */
+// Below these widths the slide list stops pushing the viewer aside: a drawer over it (tablet), a bottom sheet (phone).
+const COMPACT = '(max-width: 1023px)', PHONE = '(max-width: 760px)';
+const useMedia = (q: string) => {
+  const [m, setM] = useState(() => matchMedia(q).matches);
+  useEffect(() => { const l = matchMedia(q); const h = () => setM(l.matches); l.addEventListener('change', h); return () => l.removeEventListener('change', h); }, [q]);
+  return m;
+};
+const storedSidebarOpen = () => { try { return localStorage.getItem('pathy.sidebar') !== 'closed'; } catch { return true; } };
+// A link that opens a slide right away: on small screens, show that slide rather than the list.
+const hasDeepLink = () => new URLSearchParams(location.search).has('open') || location.hash.startsWith('#share=');
+
 const shortName = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || name;
 
 export default function App() {
@@ -33,13 +45,26 @@ export default function App() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try { return JSON.parse(localStorage.getItem('pathy.collapsed') ?? '{}'); } catch { return {}; }
   });
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    try { return localStorage.getItem('pathy.sidebar') !== 'closed'; } catch { return true; }
-  });
+  const compact = useMedia(COMPACT), phone = useMedia(PHONE);
+  const [sidebarOpen, setSidebarOpen] = useState(() => matchMedia(COMPACT).matches ? !hasDeepLink() : storedSidebarOpen());
   const toggleSidebar = () => setSidebarOpen(o => {
-    try { localStorage.setItem('pathy.sidebar', o ? 'closed' : 'open'); } catch { /* storage blocked */ }
+    if (!matchMedia(COMPACT).matches) try { localStorage.setItem('pathy.sidebar', o ? 'closed' : 'open'); } catch { /* storage blocked */ }
     return !o;
   });
+  // Crossing the breakpoint (rotating a tablet, resizing a window): small screens start with the list closed,
+  // large ones get back the choice saved there.
+  const firstMedia = useRef(true);
+  useEffect(() => { if (firstMedia.current) { firstMedia.current = false; return; } setSidebarOpen(compact ? false : storedSidebarOpen()); }, [compact]);
+  // Phone bottom sheet: swipe its header up to open, down to close; a tap toggles it.
+  const swipe = useRef<{ y: number; swiped: boolean }>({ y: 0, swiped: false });
+  const onSheetPointerDown = (e: React.PointerEvent) => { swipe.current = { y: e.clientY, swiped: false }; };
+  const onSheetPointerUp = (e: React.PointerEvent) => {
+    const dy = e.clientY - swipe.current.y;
+    if (Math.abs(dy) < 30) return;
+    swipe.current.swiped = true;
+    setSidebarOpen(dy < 0);
+  };
+  const onSheetClick = () => { if (swipe.current.swiped) { swipe.current.swiped = false; return; } toggleSidebar(); };
   // Let the viewer re-measure its container after the bar slides in or out.
   useEffect(() => { window.dispatchEvent(new Event('resize')); }, [sidebarOpen]);
   const toggleSection = (scope: string) => setCollapsed(c => {
@@ -144,7 +169,9 @@ export default function App() {
   }, [user]);
 
   const opening = useRef(0); // the latest open(): an older, slower one must not replace it, or reopen a slide after going home
-  const open = async (path: string) => {
+  const open = async (requested: string) => {
+    const path = currentPath(requested); // an old link to a public slide that was moved
+    if (matchMedia(COMPACT).matches) setSidebarOpen(false); // small screens: get the list out of the way of the slide
     const n = ++opening.current;
     setError(''); setLoading(true);
     try { const s = await openSlide(path); if (n === opening.current) setCurrent(s); }
@@ -172,7 +199,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={`app ${page === 'studio' ? 'on-studio' : ''}`}>
       <header className="topbar">
         <a className="topbar-brand" href="/" aria-label="Pathy home page"
            onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goHome(); }}>
@@ -217,11 +244,26 @@ export default function App() {
                 aria-label={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 18-6-6 6-6" /></svg>
         </button>
-        <aside className="sidebar" hidden={!sidebarOpen}>
+        {compact && sidebarOpen && <div className="sidebar-backdrop" onClick={toggleSidebar} aria-hidden />}
+        <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} hidden={!sidebarOpen && !phone} aria-label="Slides">
+          {phone && (
+            <button className="sheet-head" aria-expanded={sidebarOpen} onClick={onSheetClick}
+                    onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp}
+                    aria-label={sidebarOpen ? 'Hide the slide list' : 'Show the slide list'}>
+              <span className="sheet-grip" aria-hidden />
+              <span className="sheet-title">
+                <strong>Slides</strong>
+                {current && <span className="sheet-current">{shortName(current.path.split('/').pop() ?? '')}</span>}
+              </span>
+              <svg className="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 15 6-6 6 6" /></svg>
+            </button>
+          )}
+          <div className="sidebar-content" hidden={!sidebarOpen}>
           {current && (<div className="sidebar-current">
             <h3>Current slide</h3>
             <p className="current-name" title={current.path.split('/').pop()}>{shortName(current.path.split('/').pop() ?? '')}</p>
             <p className="muted">{current.width.toLocaleString()} × {current.height.toLocaleString()} px · {count} annotation{count === 1 ? '' : 's'}</p>
+            {(() => { const src = slideSource(current.path); return src && <p className="muted slide-source">Source: <a href={src.url} target="_blank" rel="noreferrer">{src.text}</a></p>; })()}
             {user ? (
               <div className="save-note ok">
                 <strong>Saved to your account</strong>
@@ -280,10 +322,14 @@ export default function App() {
           })}
           </div>
           {!DEMO && (
-            <div className={`sidebar-upload ${current ? 'compact' : ''}`}>
-              <UploadBox compact={!!current} onUploaded={onUploaded} onError={setError} />
+            <div className={`sidebar-upload ${current || phone ? 'compact' : ''}`}>
+              <UploadBox compact={!!current || phone} onUploaded={onUploaded} onError={setError} />
             </div>
           )}
+          {phone && (
+            <p className="sheet-footer">© {new Date().getFullYear()} Pathy · <a href="/contact" onClick={e => { e.preventDefault(); openContact(); }}>Contact</a></p>
+          )}
+          </div>
         </aside>
         <main>
           {loading && <div className="overlay busy"><Loader label="Opening slide…" /></div>}

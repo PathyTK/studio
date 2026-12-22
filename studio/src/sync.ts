@@ -1,6 +1,7 @@
 // Saves annotations to the signed-in user's account and restores them after sign-in.
 // Anonymous users never call this: their annotations stay in the browser tab.
 import { Annotation, allSlidesWithAnnotations, clearAnnotations, getUpdatedAt, loadAnnotations, onAnnotationsSaved, saveAnnotations } from './storage';
+import { currentPath } from './public-slides';
 
 export type SyncState = 'idle' | 'saving' | 'saved' | 'error';
 let enabled = false;
@@ -42,9 +43,9 @@ export async function startSync(): Promise<{ pulled: number; pushed: number }> {
   let pulled = 0, pushed = 0;
   try {
     for (const slide of new Set([...Object.keys(server), ...local])) {
-      const s = server[slide];
-      if (s && (!local.has(slide) || s.updatedAt >= getUpdatedAt(slide))) {
-        saveAnnotations(slide, s.annotations, { silent: true, updatedAt: s.updatedAt }); pulled++;
+      const s = server[slide], key = currentPath(slide); // saved under a public slide's old path before it moved
+      if (s && s.updatedAt >= getUpdatedAt(key)) {
+        saveAnnotations(key, s.annotations, { silent: true, updatedAt: s.updatedAt }); pulled++;
       } else if (local.has(slide)) {
         await push(slide); pushed++; // e.g. shapes drawn before signing up become part of the account
       }
