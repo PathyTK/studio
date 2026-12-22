@@ -25,14 +25,23 @@ export function makeEmailSender(cfg: Config): EmailSender {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-export function verificationEmail(link: string, name?: string | null) {
+/** Branded email body: the Pathy logo (a PNG served by the studio, as Gmail blocks SVG) above the content, on a white card. */
+function layout(appUrl: string, body: string) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px;font-family:Lato,Helvetica,Arial,sans-serif;color:#323232">
+<tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px;padding:28px">
+<tr><td style="padding-bottom:20px"><a href="${esc(appUrl)}"><img src="${esc(appUrl)}/email-logo.png" width="168" height="40" alt="Pathy" style="display:block;border:0"></a></td></tr>
+<tr><td style="font-size:15px;line-height:1.5">${body}</td></tr>
+</table></td></tr></table>`;
+}
+
+export function verificationEmail(appUrl: string, link: string, name?: string | null) {
   const hi = name ? `Hi ${name},` : 'Hi,';
   return {
     subject: 'Confirm your email for Pathy Studio',
-    text: `${hi}\n\nConfirm your email to activate your Pathy account and use the AI features:\n${link}\n\nThe link expires in 24 hours. If you didn't sign up, you can ignore this email.`,
-    html: `<p>${esc(hi)}</p><p>Confirm your email to activate your Pathy account and use the AI features:</p>
-<p><a href="${esc(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#4282c9;color:#fff;text-decoration:none">Confirm my email</a></p>
-<p style="color:#666;font-size:13px">Or paste this link into your browser:<br>${esc(link)}<br>It expires in 24 hours. If you didn't sign up, ignore this email.</p>`,
+    text: `${hi}\n\nConfirm your email to activate your Pathy account:\n${link}\n\nThe link expires in 24 hours. If you didn't sign up, you can ignore this email.`,
+    html: layout(appUrl, `<p>${esc(hi)}</p><p>Confirm your email to activate your Pathy account:</p>
+<p><a href="${esc(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#4282c9;color:#fff;text-decoration:none;font-weight:bold">Confirm my email</a></p>
+<p style="color:#666;font-size:13px">Or paste this link into your browser:<br>${esc(link)}<br>It expires in 24 hours. If you didn't sign up, ignore this email.</p>`),
   };
 }
 

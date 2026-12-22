@@ -95,7 +95,7 @@ export function createHandler(cfg: Config, overrides: Partial<Deps> = {}): Handl
   const sendVerification = async (d: Db, user: { id: number; email: string; name: string | null }) => {
     const token = randomToken();
     await d.query('INSERT INTO verify_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [sha256(token), user.id, Date.now() + VERIFY_MS]);
-    const m = verificationEmail(`${cfg.appUrl}/api/auth/verify?token=${token}`, user.name);
+    const m = verificationEmail(cfg.appUrl, `${cfg.appUrl}/api/auth/verify?token=${token}`, user.name);
     await deps.sendEmail(user.email, m.subject, m.html, m.text);
   };
   // Serverless has no background timers: tidy expired rows now and then, on auth traffic.
